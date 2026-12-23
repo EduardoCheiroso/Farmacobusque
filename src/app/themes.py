@@ -170,6 +170,16 @@ QLabel#BulaBadge {{
     font-weight: 700;
 }}
 
+QLabel#LitBadge {{
+    background-color: #FFFFFF;
+    color: #BD0000;
+    border: 1px solid #BD0000;
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}}
+
 QLabel#DetailTitle {{
     font-size: 18px;
     font-weight: 700;
@@ -382,6 +392,16 @@ QLabel#SourceBadge {{
 
 QLabel#BulaBadge {{
     background-color: #141B3A;
+    color: #FFFFFF;
+    border: 1px solid #E61F93;
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}}
+
+QLabel#LitBadge {{
+    background-color: #0E0B16;
     color: #FFFFFF;
     border: 1px solid #E61F93;
     border-radius: 10px;

@@ -40,6 +40,22 @@ class BulaSectionView:
     data_coleta: str
 
 
+@dataclass(frozen=True)
+class ArticleView:
+    """Metadados de artigo científico prontos para exibição na ficha."""
+
+    base_origem: str
+    identificador_externo: str
+    doi: str
+    titulo: str
+    autores: str
+    periodico: str
+    ano_publicacao: str
+    url_artigo: str
+    rotulo_origem: str
+    data_coleta: str
+
+
 def get_bula_sections(
     conteudo_db_path: Path | None,
     produto_id: int,
@@ -113,3 +129,65 @@ def get_bula_sections(
     order_map = {k: i for i, k in enumerate(BULA_SECTION_ORDER)}
     views.sort(key=lambda v: order_map.get(v.secao, 99))
     return views
+
+
+def get_articles_for_product(
+    conteudo_db_path: Path | None,
+    principio_ativo_id: int | None,
+    produto_id: int | None = None,
+    limit: int = 20,
+) -> list[ArticleView]:
+    """Lê metadados de artigos científicos de conteudo.db sem erro se ausente."""
+    if conteudo_db_path is None:
+        return []
+    db_path = Path(conteudo_db_path)
+    if not db_path.exists():
+        return []
+    if principio_ativo_id is None and produto_id is None:
+        return []
+
+    effective_limit = max(1, min(int(limit), 50))
+    conn = connect(db_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT
+                a.base_origem,
+                a.identificador_externo,
+                a.doi,
+                a.titulo,
+                a.autores,
+                a.periodico,
+                a.ano_publicacao,
+                a.url_artigo,
+                a.rotulo_origem,
+                f.data_coleta
+            FROM artigo a
+            JOIN fonte f ON f.id = a.fonte_id
+            WHERE (a.principio_ativo_id = ? AND ? IS NOT NULL)
+               OR (a.produto_id = ? AND ? IS NOT NULL)
+            ORDER BY COALESCE(a.ano_publicacao, 0) DESC, a.id ASC
+            LIMIT ?;
+            """,
+            (principio_ativo_id, principio_ativo_id, produto_id, produto_id, effective_limit),
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+
+    return [
+        ArticleView(
+            base_origem=str(r["base_origem"] or "").upper(),
+            identificador_externo=str(r["identificador_externo"] or "não encontrado"),
+            doi=str(r["doi"] or "não encontrado"),
+            titulo=str(r["titulo"] or "não encontrado"),
+            autores=str(r["autores"] or "não encontrado"),
+            periodico=str(r["periodico"] or "não encontrado"),
+            ano_publicacao=str(r["ano_publicacao"]) if r["ano_publicacao"] is not None else "não encontrado",
+            url_artigo=str(r["url_artigo"] or ""),
+            rotulo_origem=str(r["rotulo_origem"] or "Estudado na literatura"),
+            data_coleta=str(r["data_coleta"] or "não encontrado"),
+        )
+        for r in rows
+    ]

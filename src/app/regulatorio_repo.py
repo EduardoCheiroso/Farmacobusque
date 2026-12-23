@@ -30,6 +30,7 @@ class ProductDetail:
     """Ficha detalhada de um medicamento obtida de regulatorio.db."""
 
     produto_id: int
+    principio_ativo_id: int | None
     nome_comercial: str
     principio_ativo: str
     categoria_regulatoria: str
@@ -168,6 +169,7 @@ def get_product_detail(db_path: Path, produto_id: int) -> ProductDetail | None:
 
     return ProductDetail(
         produto_id=int(row["id"]),
+        principio_ativo_id=int(row["principio_ativo_id"]) if row["principio_ativo_id"] is not None else None,
         nome_comercial=_or_not_found(row["nome_comercial"]),
         principio_ativo=_or_not_found(row["principio_ativo_texto"]),
         categoria_regulatoria=_or_not_found(row["categoria_regulatoria"]),

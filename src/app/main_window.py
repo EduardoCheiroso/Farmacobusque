@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.app.conteudo_repo import get_bula_sections
+from src.app.conteudo_repo import get_articles_for_product, get_bula_sections
 from src.app.regulatorio_repo import (
     MAX_SEARCH_RESULTS,
     ProductDetail,
@@ -55,6 +55,7 @@ DISCLAIMER_TEXT = (
     "estar incompletas ou desatualizadas. Confira sempre o documento original pelo link. "
     "Este programa não substitui profissional de saúde."
 )
+LITERATURE_NOTICE = "A existência de estudo não significa indicação aprovada."
 
 
 class _UpdateWorker(QThread):
@@ -271,6 +272,11 @@ class MainWindow(QMainWindow):
         self.bula_badge.setObjectName("BulaBadge")
         self.bula_badge.setVisible(False)
         badge_row.addWidget(self.bula_badge)
+
+        self.literature_badge = QLabel("Estudado na literatura")
+        self.literature_badge.setObjectName("LitBadge")
+        self.literature_badge.setVisible(False)
+        badge_row.addWidget(self.literature_badge)
         badge_row.addStretch(1)
 
         self.bulario_button = QPushButton("Abrir no Bulário ANVISA")
@@ -540,6 +546,37 @@ class MainWindow(QMainWindow):
                 "Utilize o botão <b>Abrir no Bulário ANVISA</b> para consultar o documento oficial.</p>"
             )
 
+        articles = get_articles_for_product(
+            self.conteudo_db_path, detail.principio_ativo_id, detail.produto_id
+        )
+        if articles:
+            self.literature_badge.setVisible(True)
+            art_items = []
+            for art in articles:
+                doi_part = f" | DOI: {html_lib.escape(art.doi)}" if art.doi != "não encontrado" else ""
+                art_items.append(
+                    f"<li>"
+                    f"<a href='{html_lib.escape(art.url_artigo)}'>{html_lib.escape(art.titulo)}</a><br>"
+                    f"<small>{html_lib.escape(art.autores)} — <i>{html_lib.escape(art.periodico)}</i> "
+                    f"({html_lib.escape(art.ano_publicacao)}) | {html_lib.escape(art.base_origem)}: "
+                    f"{html_lib.escape(art.identificador_externo)}{doi_part}</small>"
+                    f"</li>"
+                )
+            lit_html = (
+                f"<hr>"
+                f"<h3>Literatura</h3>"
+                f"<p><i>Estudado na literatura</i> — <b>{html_lib.escape(LITERATURE_NOTICE)}</b></p>"
+                f"<ul>{''.join(art_items)}</ul>"
+            )
+        else:
+            self.literature_badge.setVisible(False)
+            lit_html = (
+                f"<hr>"
+                f"<h3>Literatura</h3>"
+                f"<p><i>{html_lib.escape(LITERATURE_NOTICE)}</i><br>"
+                f"Nenhum artigo científico cadastrado para este princípio ativo.</p>"
+            )
+
         html = (
             f"<p><b>Princípio ativo:</b> {detail.principio_ativo}</p>"
             f"<p><b>Categoria regulatória:</b> {detail.categoria_regulatoria} &nbsp;|&nbsp; "
@@ -559,6 +596,7 @@ class MainWindow(QMainWindow):
             f"<b>Data do documento:</b> {detail.data_documento} &nbsp;|&nbsp; "
             f"<b>Coleta:</b> {detail.data_coleta}</p>"
             f"{bula_html}"
+            f"{lit_html}"
         )
         self.detail_body.setText(html)
         return detail
