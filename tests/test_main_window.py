@@ -45,7 +45,7 @@ def _build_fixture_db(tmp_path: Path) -> Path:
 
 
 def test_main_window_opens_and_closes(tmp_path: Path) -> None:
-    """Garante que a janela principal abre e fecha sem erro com banco isolado."""
+    """Garante tela inicial limpa ao abrir (sem lista automática) e fechamento sem erro."""
     app = _get_app()
     db_path = _build_fixture_db(tmp_path)
     window = MainWindow(regulatorio_db_path=db_path)
@@ -54,10 +54,21 @@ def test_main_window_opens_and_closes(tmp_path: Path) -> None:
     app.processEvents()
     assert window.isVisible()
 
+    # Abre na tela inicial limpa (landing), sem carregar lista automaticamente
+    assert window.search_stack.currentWidget() is window.landing_view
+    assert window.results_list.count() == 0
+
     # Rodapé fixo sempre visível com aviso legal, data e botão Atualizar
     assert window.disclaimer_label.text() == DISCLAIMER_TEXT
     assert window.anvisa_date_label.text() == "Dados da ANVISA de 23/12/2026"
     assert window.update_button.text() == "Atualizar"
+
+    # Pesquisar troca para a visão de resultados; clicar em 'Busca' reseta para a tela inicial
+    window.perform_search("captopril")
+    assert window.search_stack.currentWidget() is window.results_view
+    window._on_busca_nav_clicked()
+    assert window.search_stack.currentWidget() is window.landing_view
+    assert window.results_list.count() == 0
 
     closed = window.close()
     app.processEvents()
@@ -143,38 +154,42 @@ def test_search_limit_50_and_detail_panel(tmp_path: Path, monkeypatch: pytest.Mo
     assert "N02BE01" in body
     assert "nao_confirmada" in body
 
-    # Botão "Abrir no Bulário ANVISA" copia registro e chama openUrl
+    # Botão "Abrir no Bulário ANVISA" copia nome, exibe aviso e abre URL com nomeProduto
     opened_urls: list[str] = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened_urls.append(url.toString()) or True)
     copied = window.open_current_in_bulario()
-    assert copied == "100000007"
-    assert opened_urls == ["https://consultas.anvisa.gov.br/#/bulario/q/"]
+    assert copied == "[FICTÍCIO] MedTeste 07"
+    assert opened_urls and opened_urls[0].startswith("https://consultas.anvisa.gov.br/#/bulario/q/?nomeProduto=")
+    assert "Ctrl+V" in window.update_status_label.text()
 
     window.close()
 
 
 def test_theme_switching_and_navigation(tmp_path: Path) -> None:
-    """Valida alternância de tema Claro/Escuro/Automático, abas e atalho Ctrl+K."""
+    """Valida alternância de tema pelo botão cápsula (Claro/Escuro/Automático), abas e Ctrl+K."""
     app = _get_app()
     db_path = _build_fixture_db(tmp_path)
     window = MainWindow(regulatorio_db_path=db_path, initial_theme=THEME_LIGHT)
 
     # Modo Claro
     assert window.apply_theme(THEME_LIGHT) == THEME_LIGHT
+    assert window.theme_button.text() == "Tema: Claro"
     qss_light = window.styleSheet()
     assert "#FFD9C0" in qss_light
     assert "#BD0000" in qss_light
 
-    # Modo Escuro
-    assert window.apply_theme(THEME_DARK) == THEME_DARK
+    # Alternância pelo botão cápsula -> Escuro
+    assert window.cycle_theme() == THEME_DARK
+    assert window.theme_button.text() == "Tema: Escuro"
     qss_dark = window.styleSheet()
     assert "#0E0B16" in qss_dark
     assert "#8E4A92" in qss_dark
     assert "#141B3A" in qss_dark
     assert "#E61F93" in qss_dark
 
-    # Modo Automático resolve para claro ou escuro sem erro
-    resolved = window.apply_theme(THEME_AUTO)
+    # Próximo clique -> Automático
+    resolved = window.cycle_theme()
+    assert window.theme_button.text() == "Tema: Automático"
     assert resolved in (THEME_LIGHT, THEME_DARK)
 
     # Navegação para abas vazias e retorno via Ctrl+K (focus_search)
@@ -231,3 +246,90 @@ def test_app_icon_exists_loads_and_applied_to_window(tmp_path: Path) -> None:
     assert not window.windowIcon().isNull()
     window.close()
     app.processEvents()
+
+
+def test_grouped_search_no_duplicates_and_fabricantes_section(tmp_path: Path) -> None:
+    """Valida agrupamento sem repetições na busca e seção Fabricantes + Via/Concentrações na ficha."""
+    app = _get_app()
+    db_path = tmp_path / "regulatorio_group.db"
+    init_database(db_path, "regulatorio")
+
+    with connect(db_path) as conn:
+        fid = conn.execute(
+            "INSERT INTO fonte (nome, url, data_documento, data_coleta) VALUES (?, ?, ?, ?)",
+            ("[FICTÍCIO] ANVISA", "https://ficticio.example.invalid/anvisa", "2026-12-23", "2026-12-23"),
+        ).lastrowid
+        fab1 = conn.execute(
+            "INSERT INTO fabricante (razao_social, cnpj, fonte_id) VALUES (?, ?, ?)",
+            ("[FICTÍCIO] Lab Um S/A", "00000000000101", fid),
+        ).lastrowid
+        fab2 = conn.execute(
+            "INSERT INTO fabricante (razao_social, cnpj, fonte_id) VALUES (?, ?, ?)",
+            ("[FICTÍCIO] Lab Dois Ltda", "00000000000202", fid),
+        ).lastrowid
+        for idx, fab_id in enumerate((fab1, fab2), start=1):
+            pid = conn.execute(
+                """
+                INSERT INTO produto (
+                    co_seq_produto, nome_comercial, nome_normalizado, categoria_regulatoria,
+                    principio_ativo_texto, fabricante_id, forma_fisica, fonte_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    3000 + idx,
+                    "COMOV",
+                    "comov",
+                    "Similar",
+                    "pregabalina",
+                    fab_id,
+                    "CAPSULA DURA",
+                    fid,
+                ),
+            ).lastrowid
+            conn.execute(
+                "INSERT INTO registro (produto_id, numero_registro, situacao, fonte_id) VALUES (?, ?, 'Ativo', ?)",
+                (pid, f"10497156{idx}", fid),
+            )
+            conn.execute(
+                "INSERT INTO apresentacao (produto_id, descricao, concentracao, forma_fisica, fonte_id) "
+                "VALUES (?, '75 MG CAP DURA CT 30', '75 mg, 150 mg', 'CAPSULA DURA', ?)",
+                (pid, fid),
+            )
+
+    window = MainWindow(regulatorio_db_path=db_path)
+    count = window.perform_search("COMOV")
+    app.processEvents()
+    # 2 registros do mesmo medicamento aparecem como 1 item único agrupado na lista
+    assert count == 1
+    assert window.results_list.count() == 1
+    assert "2 fabricantes" in window.results_list.item(0).text()
+
+    body = window.detail_body.text()
+    assert "Fabricantes (2)" in body
+    assert "Lab Um S/A" in body
+    assert "Lab Dois Ltda" in body
+    assert "CAPSULA DURA" in body
+    assert "Via de administração:</b> Oral" in body
+    assert "75 mg" in body
+    assert "1. Para quê / Para quem é utilizado?" in body
+    assert "2. Contraindicações (quando não usar)" in body
+    assert "3. Interações medicamentosas (o que não misturar)" in body
+    assert "4. Reações adversas / Efeitos adversos" in body
+    assert "Ainda não extraído da bula" in body
+    window.close()
+
+
+def test_derive_administration_routes_deterministic() -> None:
+    """Valida derivação determinística de Via de administração a partir da Forma farmacêutica."""
+    from src.app.regulatorio_repo import derive_administration_routes
+
+    assert derive_administration_routes(["COMPRIMIDO REVESTIDO"]) == ["Oral"]
+    assert derive_administration_routes(["SPRAY NASAL"]) == ["Nasal"]
+    assert derive_administration_routes(["COLÍRIO"]) == ["Oftálmica"]
+    assert derive_administration_routes(["SOLUÇÃO OTOLÓGICA"]) == ["Otológica"]
+    assert derive_administration_routes(["CREME DERMATOLÓGICO"]) == ["Tópica / Dermatológica"]
+    assert derive_administration_routes(["SOLUÇÃO INJETÁVEL"]) == ["Injetável"]
+    assert derive_administration_routes(["SUPOSITÓRIO"]) == ["Retal"]
+    assert derive_administration_routes(["CREME VAGINAL"]) == ["Vaginal"]
+    assert derive_administration_routes(["AEROSSOL"]) == ["Inalatória"]
+    assert derive_administration_routes(["FORMA AMBIGUA"]) == []

@@ -1,17 +1,18 @@
-"""Janela principal leve do Farmacobusque em PySide6 (Etapas 6–11)."""
+"""Janela principal leve e moderna do Farmacobusque em PySide6."""
 
 from __future__ import annotations
 
 import html as html_lib
+import urllib.parse
 from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QCheckBox,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -38,10 +39,12 @@ from src.app.conteudo_repo import (
     get_articles_for_product,
     get_bula_sections,
     get_condition_detail,
+    get_conditions_for_product,
     search_conditions,
 )
 from src.app.regulatorio_repo import (
     MAX_SEARCH_RESULTS,
+    ROUTE_UNINFORMED_TEXT,
     ProductDetail,
     get_product_detail,
     search_products_response,
@@ -103,6 +106,9 @@ CONDITION_PRECISION_NOTICE = (
     "de trechos de bulas e títulos da literatura. Não classificam uso off-label nem substituem "
     "avaliação clínica. Confira sempre a fonte original."
 )
+BULA_PENDING_MESSAGE = (
+    "Ainda não extraído da bula — consulte pelo botão Abrir no Bulário ANVISA."
+)
 
 EDITABLE_PRODUCT_FIELDS: tuple[tuple[str, str], ...] = (
     ("principio_ativo", "Princípio ativo"),
@@ -111,6 +117,13 @@ EDITABLE_PRODUCT_FIELDS: tuple[tuple[str, str], ...] = (
     ("tarja", "Tarja"),
     ("referencia_texto", "Referência indicada na fonte"),
 )
+
+_THEME_CYCLE: tuple[str, ...] = (THEME_LIGHT, THEME_DARK, THEME_AUTO)
+_THEME_LABELS: dict[str, str] = {
+    THEME_LIGHT: "Tema: Claro",
+    THEME_DARK: "Tema: Escuro",
+    THEME_AUTO: "Tema: Automático",
+}
 
 
 class _UpdateWorker(QThread):
@@ -203,9 +216,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Farmacobusque — Enciclopédia de Medicamentos")
         self.resize(1160, 760)
-        icon_path = get_app_icon_path()
-        if icon_path.exists():
-            self.setWindowIcon(QIcon(str(icon_path)))
+        self._icon_path = get_app_icon_path()
+        if self._icon_path.exists():
+            self.setWindowIcon(QIcon(str(self._icon_path)))
 
         self._update_fn = update_fn
         self._update_worker: _UpdateWorker | None = None
@@ -243,7 +256,8 @@ class MainWindow(QMainWindow):
         self.refresh_anvisa_date()
         self.refresh_favorites_view()
         self.refresh_collections_view()
-        self.perform_search("")
+        # Abre sempre na tela inicial limpa focada na busca (sem carregar lista automaticamente)
+        self.reset_to_landing()
 
     def _build_ui(self) -> None:
         central = QWidget(self)
@@ -263,8 +277,9 @@ class MainWindow(QMainWindow):
             self._build_placeholder_page(
                 "Ajuda",
                 "• Use Ctrl+K a qualquer momento para focar a barra de busca.\n"
-                "• Pesquise por nome comercial, princípio ativo, registro ou condição clínica.\n"
-                "• Use 'Abrir no Bulário ANVISA' na ficha para copiar o registro/nome e consultar a bula oficial.\n"
+                "• Pesquise por nome comercial, princípio ativo, registro ANVISA ou condição clínica.\n"
+                "• Clique em 'Busca' no menu superior para voltar à tela inicial limpa.\n"
+                "• Use 'Abrir no Bulário ANVISA' na ficha para abrir a consulta e copiar o nome automaticamente.\n"
                 "• Suas notas, favoritos, coleções e correções ficam salvas localmente na pasta de dados do usuário.\n"
                 "• Este programa não mostra posologia e não substitui profissional de saúde.",
             )
@@ -281,8 +296,8 @@ class MainWindow(QMainWindow):
         bar = QFrame()
         bar.setObjectName("TopBar")
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(12, 6, 12, 6)
-        layout.setSpacing(8)
+        layout.setContentsMargins(16, 8, 16, 8)
+        layout.setSpacing(10)
 
         title = QLabel("Farmacobusque")
         title.setObjectName("AppTitle")
@@ -299,33 +314,119 @@ class MainWindow(QMainWindow):
             btn = QPushButton(label)
             btn.setProperty("nav", True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda _checked=False, k=key: self.switch_page(k))
+            if key == "busca":
+                btn.clicked.connect(self._on_busca_nav_clicked)
+            else:
+                btn.clicked.connect(lambda _checked=False, k=key: self.switch_page(k))
             self._nav_buttons[key] = btn
             layout.addWidget(btn)
 
         layout.addStretch(1)
 
-        theme_label = QLabel("Tema:")
-        theme_label.setProperty("nav", True)
-        layout.addWidget(theme_label)
-
-        self.theme_selector = QComboBox()
-        self.theme_selector.setObjectName("ThemeSelector")
-        self.theme_selector.addItem("Automático", THEME_AUTO)
-        self.theme_selector.addItem("Claro", THEME_LIGHT)
-        self.theme_selector.addItem("Escuro", THEME_DARK)
-        idx = self.theme_selector.findData(self._theme_mode)
-        if idx >= 0:
-            self.theme_selector.setCurrentIndex(idx)
-        self.theme_selector.currentIndexChanged.connect(self._on_theme_changed)
-        layout.addWidget(self.theme_selector)
+        # Botão/cápsula limpo de alternância de tema (sem QComboBox)
+        self.theme_button = QPushButton(_THEME_LABELS.get(self._theme_mode, "Tema: Automático"))
+        self.theme_button.setObjectName("ThemeToggleButton")
+        self.theme_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_button.clicked.connect(self.cycle_theme)
+        layout.addWidget(self.theme_button)
 
         return bar
 
     def _build_search_page(self) -> QWidget:
+        """Página de Busca com dois estados: tela inicial limpa (landing) e resultados + ficha."""
+        container = QWidget()
+        outer = QVBoxLayout(container)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        self.search_stack = QStackedWidget()
+        self.landing_view = self._build_landing_view()
+        self.results_view = self._build_results_view()
+        self.search_stack.addWidget(self.landing_view)
+        self.search_stack.addWidget(self.results_view)
+
+        outer.addWidget(self.search_stack, stretch=1)
+        return container
+
+    def _build_landing_view(self) -> QWidget:
+        """Tela inicial limpa e centralizada focada na barra de busca."""
+        view = QWidget()
+        view.setObjectName("LandingView")
+        layout = QVBoxLayout(view)
+        layout.setContentsMargins(32, 32, 32, 32)
+        layout.setSpacing(16)
+
+        layout.addStretch(2)
+
+        # Ícone + Identidade
+        if self._icon_path.exists():
+            icon_lbl = QLabel()
+            pix = QPixmap(str(self._icon_path)).scaled(
+                76,
+                76,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            icon_lbl.setPixmap(pix)
+            icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(icon_lbl)
+
+        hero_title = QLabel("Farmacobusque")
+        hero_title.setObjectName("HeroTitle")
+        hero_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(hero_title)
+
+        hero_sub = QLabel("Enciclopédia de medicamentos registrados no Brasil")
+        hero_sub.setObjectName("HeroSubtitle")
+        hero_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(hero_sub)
+
+        layout.addSpacing(10)
+
+        # Barra de busca centralizada em cápsula
+        search_bar_holder = QHBoxLayout()
+        search_bar_holder.addStretch(1)
+
+        inner_row = QHBoxLayout()
+        inner_row.setSpacing(10)
+
+        self.hero_search_input = QLineEdit()
+        self.hero_search_input.setObjectName("HeroSearchInput")
+        self.hero_search_input.setPlaceholderText("Pesquise o que quiser")
+        self.hero_search_input.setMinimumWidth(460)
+        self.hero_search_input.setMaximumWidth(640)
+        self.hero_search_input.returnPressed.connect(
+            lambda: self.perform_search(self.hero_search_input.text())
+        )
+        inner_row.addWidget(self.hero_search_input)
+
+        self.hero_search_button = QPushButton("Buscar")
+        self.hero_search_button.setObjectName("HeroSearchButton")
+        self.hero_search_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.hero_search_button.clicked.connect(
+            lambda: self.perform_search(self.hero_search_input.text())
+        )
+        inner_row.addWidget(self.hero_search_button)
+
+        search_bar_holder.addLayout(inner_row)
+        search_bar_holder.addStretch(1)
+        layout.addLayout(search_bar_holder)
+
+        hero_hint = QLabel(
+            "Princípio ativo, nome comercial, registro ANVISA ou condição clínica  ·  Atalho Ctrl+K"
+        )
+        hero_hint.setObjectName("HeroHint")
+        hero_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(hero_hint)
+
+        layout.addStretch(3)
+        return view
+
+    def _build_results_view(self) -> QWidget:
+        """Visão de resultados + painel da ficha (exibida somente após pesquisar)."""
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(16, 14, 16, 12)
+        layout.setContentsMargins(18, 14, 18, 12)
         layout.setSpacing(10)
 
         search_row = QHBoxLayout()
@@ -338,7 +439,7 @@ class MainWindow(QMainWindow):
         search_row.addWidget(self.search_input, stretch=1)
 
         self.search_button = QPushButton("Buscar")
-        self.search_button.setProperty("pill", True)
+        self.search_button.setProperty("accent", True)
         self.search_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.search_button.clicked.connect(lambda: self.perform_search(self.search_input.text()))
         search_row.addWidget(self.search_button)
@@ -356,9 +457,13 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.search_notice_label)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
 
         self.results_list = QListWidget()
         self.results_list.setObjectName("ResultsList")
+        self.results_list.setCursor(Qt.CursorShape.ArrowCursor)
+        self.results_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.results_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.results_list.currentItemChanged.connect(self._on_result_selected)
         splitter.addWidget(self.results_list)
 
@@ -366,14 +471,16 @@ class MainWindow(QMainWindow):
         self.detail_scroll.setObjectName("DetailScroll")
         self.detail_scroll.setWidgetResizable(True)
         self.detail_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.detail_scroll.setCursor(Qt.CursorShape.ArrowCursor)
 
         self.detail_card = QFrame()
         self.detail_card.setObjectName("DetailCard")
         detail_layout = QVBoxLayout(self.detail_card)
-        detail_layout.setSpacing(10)
+        detail_layout.setSpacing(12)
         detail_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         badge_row = QHBoxLayout()
+        badge_row.setSpacing(8)
         self.source_badge = QLabel("Registro ANVISA")
         self.source_badge.setObjectName("SourceBadge")
         badge_row.addWidget(self.source_badge)
@@ -397,36 +504,39 @@ class MainWindow(QMainWindow):
         badge_row.addWidget(self.bulario_button)
         detail_layout.addLayout(badge_row)
 
-        # Ações pessoais na ficha (Favoritar, Coleção, Corrigir campo, Restaurar original)
         user_actions = QHBoxLayout()
-        user_actions.setSpacing(6)
+        user_actions.setSpacing(8)
         self.favorite_button = QPushButton("Favoritar")
         self.favorite_button.setProperty("pill", True)
+        self.favorite_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.favorite_button.setEnabled(False)
         self.favorite_button.clicked.connect(self.toggle_current_favorite)
         user_actions.addWidget(self.favorite_button)
 
         self.add_to_collection_button = QPushButton("Adicionar à coleção")
         self.add_to_collection_button.setProperty("pill", True)
+        self.add_to_collection_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_to_collection_button.setEnabled(False)
         self.add_to_collection_button.clicked.connect(self.prompt_add_current_to_collection)
         user_actions.addWidget(self.add_to_collection_button)
 
         self.edit_field_button = QPushButton("Corrigir campo")
         self.edit_field_button.setProperty("pill", True)
+        self.edit_field_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.edit_field_button.setEnabled(False)
         self.edit_field_button.clicked.connect(self.prompt_edit_current_field)
         user_actions.addWidget(self.edit_field_button)
 
         self.restore_original_button = QPushButton("Restaurar original")
         self.restore_original_button.setProperty("pill", True)
+        self.restore_original_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.restore_original_button.setEnabled(False)
         self.restore_original_button.clicked.connect(self.restore_current_original)
         user_actions.addWidget(self.restore_original_button)
         user_actions.addStretch(1)
         detail_layout.addLayout(user_actions)
 
-        self.detail_title = QLabel("Selecione um medicamento na lista para visualizar a ficha.")
+        self.detail_title = QLabel("")
         self.detail_title.setObjectName("DetailTitle")
         self.detail_title.setWordWrap(True)
         detail_layout.addWidget(self.detail_title)
@@ -439,30 +549,32 @@ class MainWindow(QMainWindow):
         self.detail_body.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         detail_layout.addWidget(self.detail_body)
 
-        # Bloco de notas pessoais vinculadas ao medicamento (notas.db)
         self.notes_section = QFrame()
         notes_layout = QVBoxLayout(self.notes_section)
-        notes_layout.setContentsMargins(0, 8, 0, 0)
+        notes_layout.setContentsMargins(0, 10, 0, 0)
         notes_layout.setSpacing(6)
         notes_layout.addWidget(QLabel("<b>Notas pessoais (salvas apenas neste computador):</b>"))
 
         self.notes_list = QListWidget()
+        self.notes_list.setObjectName("ResultsList")
         self.notes_list.setMaximumHeight(110)
         notes_layout.addWidget(self.notes_list)
 
         self.note_input = QTextEdit()
         self.note_input.setPlaceholderText("Escreva uma nota pessoal para este medicamento...")
-        self.note_input.setMaximumHeight(70)
+        self.note_input.setMaximumHeight(72)
         notes_layout.addWidget(self.note_input)
 
         note_btns = QHBoxLayout()
         self.save_note_button = QPushButton("Salvar nota")
         self.save_note_button.setProperty("accent", True)
+        self.save_note_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.save_note_button.clicked.connect(self.save_current_note)
         note_btns.addWidget(self.save_note_button)
 
         self.delete_note_button = QPushButton("Excluir nota selecionada")
         self.delete_note_button.setProperty("pill", True)
+        self.delete_note_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.delete_note_button.clicked.connect(self.delete_selected_note)
         note_btns.addWidget(self.delete_note_button)
         note_btns.addStretch(1)
@@ -473,7 +585,7 @@ class MainWindow(QMainWindow):
 
         self.detail_scroll.setWidget(self.detail_card)
         splitter.addWidget(self.detail_scroll)
-        splitter.setSizes([350, 770])
+        splitter.setSizes([360, 760])
 
         layout.addWidget(splitter, stretch=1)
         return page
@@ -493,16 +605,19 @@ class MainWindow(QMainWindow):
 
         self.favorites_list = QListWidget()
         self.favorites_list.setObjectName("ResultsList")
+        self.favorites_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         card_layout.addWidget(self.favorites_list, stretch=1)
 
         btn_row = QHBoxLayout()
         btn_open = QPushButton("Abrir ficha")
         btn_open.setProperty("accent", True)
+        btn_open.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_open.clicked.connect(self._open_selected_favorite)
         btn_row.addWidget(btn_open)
 
         btn_rem = QPushButton("Remover favorito")
         btn_rem.setProperty("pill", True)
+        btn_rem.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_rem.clicked.connect(self._remove_selected_favorite)
         btn_row.addWidget(btn_rem)
         btn_row.addStretch(1)
@@ -534,14 +649,17 @@ class MainWindow(QMainWindow):
         ):
             btn = QPushButton(text)
             btn.setProperty("pill", True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(handler)
             top_btns.addWidget(btn)
         top_btns.addStretch(1)
         card_layout.addLayout(top_btns)
 
         split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
         self.collections_list = QListWidget()
         self.collections_list.setObjectName("ResultsList")
+        self.collections_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.collections_list.currentItemChanged.connect(self._on_collection_selected)
         split.addWidget(self.collections_list)
 
@@ -549,16 +667,19 @@ class MainWindow(QMainWindow):
         right_layout = QVBoxLayout(right_box)
         self.collection_items_list = QListWidget()
         self.collection_items_list.setObjectName("ResultsList")
+        self.collection_items_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         right_layout.addWidget(self.collection_items_list, stretch=1)
 
         item_btns = QHBoxLayout()
         btn_open_item = QPushButton("Abrir item")
         btn_open_item.setProperty("accent", True)
+        btn_open_item.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_open_item.clicked.connect(self._open_selected_collection_item)
         item_btns.addWidget(btn_open_item)
 
         btn_rem_item = QPushButton("Remover da coleção")
         btn_rem_item.setProperty("pill", True)
+        btn_rem_item.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_rem_item.clicked.connect(self._remove_selected_collection_item)
         item_btns.addWidget(btn_rem_item)
         item_btns.addStretch(1)
@@ -578,7 +699,7 @@ class MainWindow(QMainWindow):
         card = QFrame()
         card.setObjectName("InfoCard")
         card_layout = QVBoxLayout(card)
-        card_layout.setSpacing(10)
+        card_layout.setSpacing(12)
 
         lbl_title = QLabel(title)
         lbl_title.setObjectName("DetailTitle")
@@ -600,13 +721,12 @@ class MainWindow(QMainWindow):
         card = QFrame()
         card.setObjectName("InfoCard")
         card_layout = QVBoxLayout(card)
-        card_layout.setSpacing(12)
+        card_layout.setSpacing(14)
 
         lbl_title = QLabel("Sistema / Configurações")
         lbl_title.setObjectName("DetailTitle")
         card_layout.addWidget(lbl_title)
 
-        # Apelido opcional (biblioteca.db -> configuracao)
         nick_row = QHBoxLayout()
         nick_row.addWidget(QLabel("Apelido opcional (assinatura de correções):"))
         self.nickname_input = QLineEdit()
@@ -614,40 +734,44 @@ class MainWindow(QMainWindow):
         nick_row.addWidget(self.nickname_input, stretch=1)
         self.save_nickname_button = QPushButton("Salvar apelido")
         self.save_nickname_button.setProperty("accent", True)
+        self.save_nickname_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.save_nickname_button.clicked.connect(self.save_nickname_from_ui)
         nick_row.addWidget(self.save_nickname_button)
         card_layout.addLayout(nick_row)
 
-        # Compartilhamento JSON (somente correções próprias, nunca .db)
         card_layout.addWidget(QLabel("<b>Compartilhamento seguro (.json):</b>"))
         share_row = QHBoxLayout()
         self.export_corrections_button = QPushButton("Exportar correções (.json)")
         self.export_corrections_button.setProperty("pill", True)
+        self.export_corrections_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.export_corrections_button.clicked.connect(self._export_corrections_dialog)
         share_row.addWidget(self.export_corrections_button)
 
         self.import_corrections_button = QPushButton("Importar correções (.json)")
         self.import_corrections_button.setProperty("pill", True)
+        self.import_corrections_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.import_corrections_button.clicked.connect(self._import_corrections_dialog)
         share_row.addWidget(self.import_corrections_button)
         share_row.addStretch(1)
         card_layout.addLayout(share_row)
 
-        # Backup manual e pasta de dados
         card_layout.addWidget(QLabel("<b>Backup e dados pessoais (biblioteca.db, notas.db, correcoes.db):</b>"))
         backup_row = QHBoxLayout()
         self.backup_button = QPushButton("Fazer backup")
         self.backup_button.setProperty("accent", True)
+        self.backup_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.backup_button.clicked.connect(self._backup_user_data_dialog)
         backup_row.addWidget(self.backup_button)
 
         self.restore_backup_button = QPushButton("Restaurar backup")
         self.restore_backup_button.setProperty("pill", True)
+        self.restore_backup_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.restore_backup_button.clicked.connect(self._restore_user_data_dialog)
         backup_row.addWidget(self.restore_backup_button)
 
         self.open_data_dir_button = QPushButton("Abrir pasta de dados")
         self.open_data_dir_button.setProperty("pill", True)
+        self.open_data_dir_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_data_dir_button.clicked.connect(self.open_user_data_dir)
         backup_row.addWidget(self.open_data_dir_button)
         backup_row.addStretch(1)
@@ -666,7 +790,7 @@ class MainWindow(QMainWindow):
         footer = QFrame()
         footer.setObjectName("FooterBar")
         layout = QHBoxLayout(footer)
-        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setContentsMargins(16, 8, 16, 8)
         layout.setSpacing(12)
 
         self.disclaimer_label = QLabel(DISCLAIMER_TEXT)
@@ -699,11 +823,35 @@ class MainWindow(QMainWindow):
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
         self.search_shortcut.activated.connect(self.focus_search)
 
-    def focus_search(self) -> None:
-        """Atalho Ctrl+K: vai para a aba Busca e foca o campo de pesquisa."""
+    def reset_to_landing(self) -> None:
+        """Limpa a busca atual e volta para a tela inicial limpa focada na barra de pesquisa."""
         self.switch_page("busca")
-        self.search_input.setFocus()
-        self.search_input.selectAll()
+        self.hero_search_input.clear()
+        self.search_input.clear()
+        self.results_list.clear()
+        self._current_detail = None
+        self._set_product_actions_enabled(False)
+        self.bula_badge.setVisible(False)
+        self.literature_badge.setVisible(False)
+        self.notes_section.setVisible(False)
+        self.search_notice_label.setVisible(False)
+        self.search_stack.setCurrentWidget(self.landing_view)
+        self.hero_search_input.setFocus()
+
+    def _on_busca_nav_clicked(self) -> None:
+        """Ao clicar em 'Busca', volta para a tela inicial limpa resetando a pesquisa."""
+        self.reset_to_landing()
+
+    def focus_search(self) -> None:
+        """Atalho Ctrl+K: vai para a aba Busca e foca o campo de pesquisa ativo."""
+        self.switch_page("busca")
+        target = (
+            self.hero_search_input
+            if self.search_stack.currentWidget() is self.landing_view
+            else self.search_input
+        )
+        target.setFocus()
+        target.selectAll()
 
     def switch_page(self, key: str) -> None:
         """Alterna a página ativa e destaca o botão de navegação correspondente."""
@@ -719,19 +867,19 @@ class MainWindow(QMainWindow):
         elif key == "colecoes":
             self.refresh_collections_view()
 
-    def _on_theme_changed(self, _index: int) -> None:
-        mode = self.theme_selector.currentData()
-        if isinstance(mode, str):
-            self.apply_theme(mode)
+    def cycle_theme(self) -> str:
+        """Alterna o tema entre Claro, Escuro e Automático pelo botão cápsula."""
+        try:
+            idx = _THEME_CYCLE.index(self._theme_mode)
+            next_mode = _THEME_CYCLE[(idx + 1) % len(_THEME_CYCLE)]
+        except ValueError:
+            next_mode = THEME_LIGHT
+        return self.apply_theme(next_mode)
 
     def apply_theme(self, mode: str) -> str:
         """Aplica tema centralizado (Claro, Escuro ou Automático) e retorna o tema efetivo."""
         self._theme_mode = mode
-        idx = self.theme_selector.findData(mode)
-        if idx >= 0 and self.theme_selector.currentIndex() != idx:
-            self.theme_selector.blockSignals(True)
-            self.theme_selector.setCurrentIndex(idx)
-            self.theme_selector.blockSignals(False)
+        self.theme_button.setText(_THEME_LABELS.get(mode, "Tema: Automático"))
 
         app = QApplication.instance()
         qss = get_stylesheet(mode, app=app if isinstance(app, QApplication) else None)
@@ -747,13 +895,21 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def perform_search(self, query: str) -> int:
-        """Executa busca FTS5 de medicamentos + condições sob demanda (máx. 50 itens)."""
-        cond_items = (
-            search_conditions(self.conteudo_db_path, query, limit=10) if query.strip() else []
-        )
+        """Executa busca FTS5 agrupada + condições sob demanda (máx. 50 itens)."""
+        clean_q = (query or "").strip()
+        if not clean_q:
+            self.reset_to_landing()
+            return 0
+
+        self.switch_page("busca")
+        self.search_stack.setCurrentWidget(self.results_view)
+        self.search_input.setText(clean_q)
+        self.hero_search_input.setText(clean_q)
+
+        cond_items = search_conditions(self.conteudo_db_path, clean_q, limit=10)
         remaining = max(1, MAX_SEARCH_RESULTS - len(cond_items))
         response = search_products_response(
-            self.regulatorio_db_path, query, limit=remaining
+            self.regulatorio_db_path, clean_q, limit=remaining
         )
         items = response.items
         self.results_list.clear()
@@ -764,7 +920,13 @@ class MainWindow(QMainWindow):
             self.results_list.addItem(row_item)
 
         for item in items:
-            label = f"{item.nome_comercial} — {item.principio_ativo} ({item.categoria_regulatoria})"
+            fab_suffix = (
+                f" · {item.fabricantes_count} fabricantes" if item.fabricantes_count > 1 else ""
+            )
+            label = (
+                f"{item.nome_comercial} — {item.principio_ativo} "
+                f"({item.categoria_regulatoria}{fab_suffix})"
+            )
             row_item = QListWidgetItem(label)
             row_item.setData(Qt.ItemDataRole.UserRole, ("produto", item.produto_id))
             self.results_list.addItem(row_item)
@@ -772,7 +934,7 @@ class MainWindow(QMainWindow):
         total_shown = len(cond_items) + len(items)
         if total_shown == MAX_SEARCH_RESULTS:
             self.result_counter.setText(
-                f"Exibindo {total_shown} resultados (limite de {MAX_SEARCH_RESULTS} por consulta; refine a busca)."
+                f"Exibindo {total_shown} resultados únicos (limite de {MAX_SEARCH_RESULTS}; refine a busca)."
             )
         else:
             self.result_counter.setText(f"{total_shown} resultado(s) encontrado(s).")
@@ -780,7 +942,7 @@ class MainWindow(QMainWindow):
         notices: list[str] = []
         if response.used_fuzzy and response.corrected_suggestion:
             notices.append(
-                f"Busca aproximada para '{query.strip()}' (ex.: {response.corrected_suggestion})."
+                f"Busca aproximada para '{clean_q}' (ex.: {response.corrected_suggestion})."
             )
         if response.ambiguous and response.ambiguity_notice:
             notices.append(response.ambiguity_notice)
@@ -801,7 +963,9 @@ class MainWindow(QMainWindow):
             self.literature_badge.setVisible(False)
             self.notes_section.setVisible(False)
             self.detail_title.setText("Nenhum resultado encontrado.")
-            self.detail_body.setText("")
+            self.detail_body.setText(
+                "<p>Tente buscar pelo princípio ativo, nome comercial ou número de registro ANVISA.</p>"
+            )
 
         return total_shown
 
@@ -902,7 +1066,8 @@ class MainWindow(QMainWindow):
         return detail
 
     def show_product_detail(self, produto_id: int) -> ProductDetail | None:
-        """Carrega e exibe a ficha do medicamento com sobreposição de correções e notas."""
+        """Carrega e exibe a ficha limpa e enriquecida do medicamento."""
+        self.search_stack.setCurrentWidget(self.results_view)
         self.source_badge.setText("Registro ANVISA")
         self.bula_badge.setText("Extraído automaticamente da bula")
         self.literature_badge.setText("Estudado na literatura")
@@ -924,6 +1089,47 @@ class MainWindow(QMainWindow):
 
         self.detail_title.setText(detail.nome_comercial)
 
+        # Forma farmacêutica e Via de administração (campos distintos, sem posologia!)
+        forma_html = (
+            html_lib.escape(", ".join(detail.formas_farmaceuticas))
+            if detail.formas_farmaceuticas
+            else "não informada na base"
+        )
+        via_html = (
+            html_lib.escape(", ".join(detail.vias_administracao))
+            if detail.vias_administracao
+            else html_lib.escape(ROUTE_UNINFORMED_TEXT)
+        )
+        conc_html = (
+            html_lib.escape(", ".join(detail.concentracoes))
+            if detail.concentracoes
+            else "não informado nos dados abertos"
+        )
+
+        # Fabricantes agrupados em seção dedicada
+        if detail.fabricantes:
+            fab_items = "".join(
+                f"<li><b>{html_lib.escape(f.razao_social)}</b> "
+                f"(CNPJ: {html_lib.escape(f.cnpj)} · Reg. {html_lib.escape(f.numero_registro)} · "
+                f"{html_lib.escape(f.situacao)})</li>"
+                for f in detail.fabricantes
+            )
+            fabricantes_html = f"<h3>Fabricantes ({len(detail.fabricantes)})</h3><ul>{fab_items}</ul>"
+        else:
+            fab_disp = self._format_resolved_field(detail.produto_id, "fabricante", detail.fabricante)
+            fabricantes_html = (
+                f"<h3>Fabricantes</h3>"
+                f"<p>{fab_disp} (CNPJ: {html_lib.escape(detail.cnpj)})</p>"
+            )
+
+        # Apresentações
+        ap_html = (
+            "<ul>" + "".join(f"<li>{html_lib.escape(ap)}</li>" for ap in detail.apresentacoes) + "</ul>"
+            if detail.apresentacoes
+            else "<p>não encontrado</p>"
+        )
+
+        # Relações
         rel_lines = []
         for rel in detail.relacoes:
             if rel.direcao == "aponta_para":
@@ -936,44 +1142,72 @@ class MainWindow(QMainWindow):
                     f"<li><b>{rel.tipo}</b> vinculado: {html_lib.escape(rel.nome_relacionado)} "
                     f"(intercambialidade: {rel.intercambialidade})</li>"
                 )
-        rel_html = f"<ul>{''.join(rel_lines)}</ul>" if rel_lines else "não encontrado"
+        rel_html = f"<ul>{''.join(rel_lines)}</ul>" if rel_lines else "<p>não encontrado</p>"
 
-        ap_html = (
-            "<ul>" + "".join(f"<li>{html_lib.escape(ap)}</li>" for ap in detail.apresentacoes) + "</ul>"
-            if detail.apresentacoes
-            else "não encontrado"
-        )
-
+        # Leitura de bula e condições em conteudo.db
         bula_sections = get_bula_sections(
             self.conteudo_db_path, detail.produto_id, detail.numero_registro
         )
-        if bula_sections:
-            self.bula_badge.setVisible(True)
-            first_bula = bula_sections[0]
-            sec_blocks = []
-            for sec in bula_sections:
-                safe_content = html_lib.escape(sec.conteudo).replace("\n", "<br>")
-                sec_blocks.append(f"<p><b>{html_lib.escape(sec.titulo)}:</b><br>{safe_content}</p>")
-            bula_html = (
-                f"<hr>"
-                f"<h3>Informações da Bula</h3>"
-                f"<p><i>{html_lib.escape(first_bula.rotulo_origem)}</i> &nbsp;|&nbsp; "
-                f"<b>Data da bula:</b> {html_lib.escape(first_bula.data_bula)} &nbsp;|&nbsp; "
-                f"<a href='{html_lib.escape(first_bula.url_fonte)}'>Bulário ANVISA</a></p>"
-                f"{''.join(sec_blocks)}"
-            )
-        else:
-            self.bula_badge.setVisible(False)
-            bula_html = (
-                "<hr>"
-                "<h3>Informações da Bula</h3>"
-                "<p>Conteúdo de bula ainda não disponível para este medicamento. "
-                "Utilize o botão <b>Abrir no Bulário ANVISA</b> para consultar o documento oficial.</p>"
+        bula_map = {sec.secao: sec for sec in bula_sections}
+        has_bula = bool(bula_sections)
+        self.bula_badge.setVisible(has_bula)
+
+        cond_tags = get_conditions_for_product(
+            self.conteudo_db_path, detail.principio_ativo_id, detail.produto_id
+        )
+
+        def _render_bula_field(sec_key: str) -> str:
+            sec = bula_map.get(sec_key)
+            if sec is None:
+                return f"<p><i>{html_lib.escape(BULA_PENDING_MESSAGE)}</i></p>"
+            safe = html_lib.escape(sec.conteudo).replace("\n", "<br>")
+            return (
+                f"<p><small><i>{html_lib.escape(sec.rotulo_origem)}</i> "
+                f"(data da bula: {html_lib.escape(sec.data_bula)})</small><br>{safe}</p>"
             )
 
+        # 1. Para quê / Para quem é utilizado?
+        para_quem_parts: list[str] = []
+        if detail.publico_uso != "não encontrado":
+            para_quem_parts.append(f"<p><b>Público:</b> {html_lib.escape(detail.publico_uso)}</p>")
+        if detail.classe_terapeutica != "não encontrado":
+            para_quem_parts.append(
+                f"<p><b>Classe terapêutica (ANVISA):</b> {html_lib.escape(detail.classe_terapeutica)}</p>"
+            )
+        if cond_tags:
+            chip_spans = " ".join(
+                f"<span style='border:1px solid currentColor; border-radius:8px; padding:2px 8px;'>"
+                f"{html_lib.escape(nome)} · <i>{html_lib.escape(rotulo)}</i></span>"
+                for nome, rotulo in cond_tags
+            )
+            para_quem_parts.append(f"<p><b>Condições associadas:</b> {chip_spans}</p>")
+        para_quem_parts.append(_render_bula_field("indicacoes"))
+
+        extra_bula_parts: list[str] = []
+        for extra_key in ("caracteristicas_farmacologicas", "advertencias_precaucoes"):
+            sec = bula_map.get(extra_key)
+            if sec is not None:
+                safe = html_lib.escape(sec.conteudo).replace("\n", "<br>")
+                extra_bula_parts.append(f"<p><b>{html_lib.escape(sec.titulo)}:</b><br>{safe}</p>")
+
+        clinical_sections_html = (
+            f"<hr>"
+            f"<h3>1. Para quê / Para quem é utilizado?</h3>"
+            f"{''.join(para_quem_parts)}"
+            f"<h3>2. Contraindicações (quando não usar)</h3>"
+            f"{_render_bula_field('contraindicacoes')}"
+            f"<h3>3. Interações medicamentosas (o que não misturar)</h3>"
+            f"{_render_bula_field('interacoes_medicamentosas')}"
+            f"<h3>4. Reações adversas / Efeitos adversos</h3>"
+            f"{_render_bula_field('reacoes_adversas')}"
+            f"{''.join(extra_bula_parts)}"
+        )
+
+        # Literatura: exibir quando houver artigos em conteudo.db
         articles = get_articles_for_product(
             self.conteudo_db_path, detail.principio_ativo_id, detail.produto_id
         )
+        lit_html = ""
         if articles:
             self.literature_badge.setVisible(True)
             art_items = []
@@ -995,18 +1229,11 @@ class MainWindow(QMainWindow):
             )
         else:
             self.literature_badge.setVisible(False)
-            lit_html = (
-                f"<hr>"
-                f"<h3>Literatura</h3>"
-                f"<p><i>{html_lib.escape(LITERATURE_NOTICE)}</i><br>"
-                f"Nenhum artigo científico cadastrado para este princípio ativo.</p>"
-            )
 
         pa_disp = self._format_resolved_field(detail.produto_id, "principio_ativo", detail.principio_ativo)
         cat_disp = self._format_resolved_field(
             detail.produto_id, "categoria_regulatoria", detail.categoria_regulatoria
         )
-        fab_disp = self._format_resolved_field(detail.produto_id, "fabricante", detail.fabricante)
         tarja_disp = self._format_resolved_field(detail.produto_id, "tarja", detail.tarja)
         ref_disp = self._format_resolved_field(
             detail.produto_id, "referencia_texto", detail.referencia_texto
@@ -1016,7 +1243,9 @@ class MainWindow(QMainWindow):
             f"<p><b>Princípio ativo:</b> {pa_disp}</p>"
             f"<p><b>Categoria regulatória:</b> {cat_disp} &nbsp;|&nbsp; "
             f"<b>Situação:</b> {html_lib.escape(detail.situacao)}</p>"
-            f"<p><b>Fabricante:</b> {fab_disp} (CNPJ: {html_lib.escape(detail.cnpj)})</p>"
+            f"<p><b>Forma farmacêutica:</b> {forma_html}<br>"
+            f"<b>Via de administração:</b> {via_html}<br>"
+            f"<b>Concentrações registradas:</b> {conc_html}</p>"
             f"<p><b>Registro ANVISA:</b> {html_lib.escape(detail.numero_registro)} &nbsp;|&nbsp; "
             f"<b>Processo:</b> {html_lib.escape(detail.numero_processo)}</p>"
             f"<p><b>Publicação:</b> {html_lib.escape(detail.data_publicacao)} &nbsp;|&nbsp; "
@@ -1024,14 +1253,18 @@ class MainWindow(QMainWindow):
             f"<p><b>Tarja (cód.):</b> {tarja_disp} &nbsp;|&nbsp; "
             f"<b>Código ATC:</b> {html_lib.escape(detail.codigo_atc)}</p>"
             f"<p><b>Referência indicada na fonte:</b> {ref_disp}</p>"
-            f"<p><b>Apresentações:</b> {ap_html}</p>"
-            f"<p><b>Relações (referência / genérico / similar):</b> {rel_html}</p>"
+            f"{clinical_sections_html}"
             f"<hr>"
-            f"<p><b>Fonte:</b> <a href='{html_lib.escape(detail.url_fonte)}'>{html_lib.escape(detail.url_fonte)}</a><br>"
-            f"<b>Data do documento:</b> {html_lib.escape(detail.data_documento)} &nbsp;|&nbsp; "
-            f"<b>Coleta:</b> {html_lib.escape(detail.data_coleta)}</p>"
-            f"{bula_html}"
+            f"{fabricantes_html}"
+            f"<hr>"
+            f"<h3>Apresentações</h3>{ap_html}"
+            f"<hr>"
+            f"<h3>Relações (referência / genérico / similar)</h3>{rel_html}"
             f"{lit_html}"
+            f"<hr>"
+            f"<p><small><b>Fonte:</b> <a href='{html_lib.escape(detail.url_fonte)}'>{html_lib.escape(detail.url_fonte)}</a><br>"
+            f"<b>Data do documento:</b> {html_lib.escape(detail.data_documento)} &nbsp;|&nbsp; "
+            f"<b>Coleta:</b> {html_lib.escape(detail.data_coleta)}</small></p>"
         )
         self.detail_body.setText(html)
         self.notes_section.setVisible(True)
@@ -1039,7 +1272,7 @@ class MainWindow(QMainWindow):
         return detail
 
     # ------------------------------------------------------------------
-    # Favoritos, Coleções, Notas e Edição local (Etapa 11)
+    # Favoritos, Coleções, Notas e Edição local
     # ------------------------------------------------------------------
 
     def toggle_current_favorite(self) -> bool:
@@ -1355,20 +1588,17 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def open_current_in_bulario(self) -> str:
-        """Copia registro/nome para a área de transferência e abre o Bulário Eletrônico da ANVISA."""
+        """Copia o nome do medicamento e abre o Bulário ANVISA com o parâmetro nomeProduto."""
         if self._current_detail is None:
             return ""
-        copied = (
-            self._current_detail.numero_registro
-            if self._current_detail.numero_registro != "não encontrado"
-            else self._current_detail.nome_comercial
-        )
+        nome = self._current_detail.nome_comercial
+        copied = nome if nome != "não encontrado" else self._current_detail.numero_registro
         clipboard = QApplication.clipboard()
         if clipboard is not None:
             clipboard.setText(copied)
-        url = self._current_detail.url_bulario or BULARIO_BASE_URL
+        url = f"{BULARIO_BASE_URL}?nomeProduto={urllib.parse.quote(copied)}"
         QDesktopServices.openUrl(QUrl(url))
-        self.update_status_label.setText(f"Copiado '{copied}' para consulta no Bulário ANVISA.")
+        self.update_status_label.setText("Nome copiado! Se o site pedir, cole na busca com Ctrl+V.")
         return copied
 
     def trigger_anvisa_update(self) -> None:
@@ -1390,5 +1620,5 @@ class MainWindow(QMainWindow):
         self.update_button.setEnabled(True)
         self.refresh_anvisa_date()
         self.update_status_label.setText(result.message)
-        if result.status == "updated":
+        if result.status == "updated" and self.search_input.text().strip():
             self.perform_search(self.search_input.text())

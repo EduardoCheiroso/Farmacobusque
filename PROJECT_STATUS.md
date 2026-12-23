@@ -1,10 +1,10 @@
 # PROJECT_STATUS
 
-Etapa atual: Etapa 12 concluída — Projeto finalizado (Etapas 1 a 12).
-Concluídas: Todas as 12 etapas (fontes, estrutura, 5 DBs, ANVISA, atualização, UI, FTS5, bulas, literatura, condições, dados pessoais/JSON/backup, build Linux/Windows).
-Pendências: gerar o executável .exe executando build_windows.bat em um computador Windows.
+Etapa atual: Ficha clínica estruturada, data/conteudo.db real e pacotes release/ atualizados.
+Concluídas: Etapas 1–12 + revisão visual + Forma/Via separadas + 4 seções clínicas + data/conteudo.db (PubMed + 60 Condições).
+Pendências: executar build_windows.bat em um PC Windows a partir de release/windows/EnciclopediaMedicamentos/.
 Observações:
-- Ícone em assets/icons/icone-farmaco.png (256x256) e icone-farmaco.ico (multi-resolução) carregado via sys._MEIPASS.
-- Build Linux validado: dist/EnciclopediaMedicamentos e EnciclopediaMedicamentos-linux.tar.gz (130 MiB); binário testado offscreen/offline.
-- Desempenho com base completa (224.505 produtos): VmRSS 82,8 MiB; busca FTS5 média 24,01 ms (< 200 ms).
-- Testes: '.venv/bin/python -m pytest -v' → 36 passed (100% offline); auditoria de privacidade limpa.
+- Ficha exibe Forma farmacêutica e Via de administração (derivação determinística), Público, Classe terapêutica e sempre as 4 seções clínicas estruturadas (com mensagem honesta quando sem bula extraída).
+- data/conteudo.db real (544 KiB): 1.000 artigos do PubMed (32 PAs prioritários / 50 sais, sem abstracts) + 60 condições (33 associadas, 304 vínculos); integrity=ok, fk=0 em regulatorio.db e conteudo.db.
+- Release validado com regulatorio.db + conteudo.db: release/linux (424 MiB, smoke test OK) e release/windows (251 MiB); privacidade limpa.
+- Testes: '.venv/bin/python -m pytest -v' → 38 passed (100% offline).

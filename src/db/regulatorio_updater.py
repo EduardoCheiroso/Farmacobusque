@@ -21,12 +21,6 @@ from src.db.fts import rebuild_fts_index
 from src.db.migrations import init_database
 from src.db.paths import get_bundled_data_dir, get_user_data_dir
 from src.pipeline.anvisa.download import ANVISA_CSV_URL, BULARIO_BASE_URL
-from src.pipeline.anvisa.importer import (
-    ANVISA_CSV_DELIMITER,
-    ANVISA_CSV_ENCODING,
-    SchemaValidationError,
-    validate_csv_columns,
-)
 from src.pipeline.anvisa.normalize import (
     clean_text,
     map_categoria_relacao,
@@ -36,6 +30,8 @@ from src.pipeline.anvisa.normalize import (
     split_csv_list,
 )
 
+ANVISA_CSV_ENCODING = "iso-8859-1"
+ANVISA_CSV_DELIMITER = ";"
 REGULATORIO_FILENAME = "regulatorio.db"
 
 
@@ -313,6 +309,8 @@ def apply_anvisa_csv_update(
     init_database(db_path, "regulatorio")
 
     # 1. Validação prévia do cabeçalho ANTES de backup ou qualquer escrita
+    from src.pipeline.anvisa.importer import SchemaValidationError, validate_csv_columns
+
     try:
         with csv_path.open("r", encoding=encoding, newline="") as fh:
             reader = csv.DictReader(fh, delimiter=ANVISA_CSV_DELIMITER)
@@ -401,6 +399,16 @@ def apply_anvisa_csv_update(
                         rejected += 1
                         continue
                     if not any((numero_registro, numero_processo, co_seq_prod, co_seq_notif)):
+                        rejected += 1
+                        continue
+
+                    cat_reg_raw = clean_text(row.get("DS_TIPO_CATEGORIA_REGULATORIA"))
+                    subst_raw_check = clean_text(row.get("SUBSTANCIAS_MEDICAMENTOS"))
+                    if normalize_key(cat_reg_raw) in (
+                        "baixo risco",
+                        "dinamizado",
+                        "gases medicinais",
+                    ) or not subst_raw_check:
                         rejected += 1
                         continue
 

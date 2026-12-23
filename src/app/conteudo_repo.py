@@ -397,3 +397,38 @@ def get_condition_detail(
         indicacoes_bula=bula_list,
         estudados_literatura=lit_list,
     )
+
+
+def get_conditions_for_product(
+    conteudo_db_path: Path | None,
+    principio_ativo_id: int | None,
+    produto_id: int | None = None,
+) -> list[tuple[str, str]]:
+    """Retorna lista de (condicao_nome, rotulo_exibicao) para exibir como chips na ficha."""
+    if conteudo_db_path is None:
+        return []
+    db_path = Path(conteudo_db_path)
+    if not db_path.exists():
+        return []
+    if principio_ativo_id is None and produto_id is None:
+        return []
+
+    conn = connect(db_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT c.nome, ac.rotulo_exibicao
+            FROM associacao_condicao ac
+            JOIN condicao c ON c.id = ac.condicao_id
+            WHERE (ac.principio_ativo_id = ? AND ? IS NOT NULL)
+               OR (ac.produto_id = ? AND ? IS NOT NULL)
+            ORDER BY ac.tipo_evidencia, c.nome
+            LIMIT 20;
+            """,
+            (principio_ativo_id, principio_ativo_id, produto_id, produto_id),
+        ).fetchall()
+        return [(str(r["nome"]), str(r["rotulo_exibicao"])) for r in rows]
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()

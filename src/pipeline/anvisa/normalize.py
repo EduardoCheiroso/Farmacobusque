@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 import unicodedata
 from datetime import datetime
@@ -11,10 +12,11 @@ _DIGITS_RE = re.compile(r"\D+")
 
 
 def clean_text(value: str | None) -> str | None:
-    """Remove espaços extras e retorna None se vazio."""
+    """Decodifica entidades HTML, remove espaços extras e retorna None se vazio."""
     if value is None:
         return None
-    cleaned = _WHITESPACE_RE.sub(" ", value).strip()
+    unescaped = html.unescape(value)
+    cleaned = _WHITESPACE_RE.sub(" ", unescaped).strip()
     return cleaned if cleaned else None
 
 

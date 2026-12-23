@@ -234,12 +234,12 @@ def test_main_window_displays_literature_section_and_empty_fallback(tmp_path: Pa
 
     app = QApplication.instance() or QApplication([])
 
-    # 1. Sem conteudo.db -> mensagem limpa sem erro
+    # 1. Sem conteudo.db -> bloco 'Literatura' oculto sem erro
     win_empty = MainWindow(regulatorio_db_path=reg_db, conteudo_db_path=tmp_path / "ausente.db")
+    win_empty.perform_search("SertTeste")
     app.processEvents()
     assert win_empty.literature_badge.isHidden()
-    assert "Nenhum artigo científico cadastrado" in win_empty.detail_body.text()
-    assert LITERATURE_NOTICE in win_empty.detail_body.text()
+    assert "<h3>Literatura</h3>" not in win_empty.detail_body.text()
     win_empty.close()
 
     # 2. Com artigos do PubMed em conteudo.db -> selo, aviso obrigatório e links clicáveis
@@ -254,6 +254,7 @@ def test_main_window_displays_literature_section_and_empty_fallback(tmp_path: Pa
     )
 
     win_lit = MainWindow(regulatorio_db_path=reg_db, conteudo_db_path=cont_db)
+    win_lit.perform_search("SertTeste")
     app.processEvents()
     assert not win_lit.literature_badge.isHidden()
     assert win_lit.literature_badge.text() == "Estudado na literatura"

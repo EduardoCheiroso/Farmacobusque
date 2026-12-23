@@ -20,7 +20,7 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 @dataclass(frozen=True)
 class SearchResultItem:
-    """Item retornado pelo motor de busca FTS5."""
+    """Item agrupado (único por medicamento) retornado pelo motor de busca FTS5."""
 
     produto_id: int
     nome_comercial: str
@@ -29,6 +29,7 @@ class SearchResultItem:
     fabricante: str
     situacao: str
     numero_registro: str
+    fabricantes_count: int = 1
 
 
 @dataclass(frozen=True)
@@ -83,19 +84,45 @@ def _build_fts_prefix_query(tokens: list[str]) -> str:
     return " ".join(f'"{tok}"*' for tok in tokens if tok)
 
 
-def _rows_to_items(rows: list[sqlite3.Row]) -> list[SearchResultItem]:
-    return [
-        SearchResultItem(
-            produto_id=int(r["produto_id"]),
-            nome_comercial=_or_not_found(r["nome_comercial"]),
-            principio_ativo=_or_not_found(r["principio_ativo_texto"]),
-            categoria_regulatoria=_or_not_found(r["categoria_regulatoria"]),
-            fabricante=_or_not_found(r["fabricante"]),
-            situacao=_or_not_found(r["situacao"]),
-            numero_registro=_or_not_found(r["numero_registro"]),
+def _rows_to_items(rows: list[sqlite3.Row], limit: int = MAX_SEARCH_RESULTS) -> list[SearchResultItem]:
+    """Agrupa linhas por (nome, princípio ativo, categoria) eliminando repetições na busca."""
+    grouped: dict[tuple[str, str, str], list[sqlite3.Row]] = {}
+    order_keys: list[tuple[str, str, str]] = []
+
+    for r in rows:
+        nome_key = normalize_key(r["nome_comercial"])
+        pa_key = normalize_key(r["principio_ativo_texto"])
+        cat_key = normalize_key(r["categoria_regulatoria"])
+        gkey = (nome_key, pa_key, cat_key)
+        if gkey not in grouped:
+            grouped[gkey] = []
+            order_keys.append(gkey)
+        grouped[gkey].append(r)
+
+    items: list[SearchResultItem] = []
+    for gkey in order_keys:
+        bucket = grouped[gkey]
+        rep = bucket[0]
+        distinct_fabs = {
+            normalize_key(b["fabricante"])
+            for b in bucket
+            if b["fabricante"] and str(b["fabricante"]).strip()
+        }
+        items.append(
+            SearchResultItem(
+                produto_id=int(rep["produto_id"]),
+                nome_comercial=_or_not_found(rep["nome_comercial"]),
+                principio_ativo=_or_not_found(rep["principio_ativo_texto"]),
+                categoria_regulatoria=_or_not_found(rep["categoria_regulatoria"]),
+                fabricante=_or_not_found(rep["fabricante"]),
+                situacao=_or_not_found(rep["situacao"]),
+                numero_registro=_or_not_found(rep["numero_registro"]),
+                fabricantes_count=max(1, len(distinct_fabs)),
+            )
         )
-        for r in rows
-    ]
+        if len(items) >= limit:
+            break
+    return items
 
 
 def _run_fts_ranked_query(
@@ -104,7 +131,7 @@ def _run_fts_ranked_query(
     norm_query: str,
     limit: int,
 ) -> list[SearchResultItem]:
-    """Executa busca FTS5 com pool limitado e ranking exato > prefixo > parcial > ativo > bm25."""
+    """Executa busca FTS5 com pool limitado, filtro de medicamentos reais e agrupamento."""
     prefix_like = f"{norm_query}%"
     rows = conn.execute(
         """
@@ -130,6 +157,8 @@ def _run_fts_ranked_query(
         JOIN produto p ON p.id = h.produto_id
         LEFT JOIN fabricante f ON f.id = p.fabricante_id
         LEFT JOIN registro r ON r.produto_id = p.id
+        WHERE trim(COALESCE(p.principio_ativo_texto, '')) != ''
+          AND lower(COALESCE(p.categoria_regulatoria, '')) NOT IN ('baixo risco', 'dinamizado', 'gases medicinais')
         ORDER BY
             CASE
                 WHEN p.nome_normalizado = ? THEN 0
@@ -140,8 +169,7 @@ def _run_fts_ranked_query(
             END,
             CASE WHEN lower(COALESCE(r.situacao, '')) = 'ativo' THEN 0 ELSE 1 END,
             h.rank_score,
-            p.nome_normalizado
-        LIMIT ?;
+            p.nome_normalizado;
         """,
         (
             fts_expr,
@@ -150,10 +178,9 @@ def _run_fts_ranked_query(
             norm_query,
             prefix_like,
             prefix_like,
-            limit,
         ),
     ).fetchall()
-    return _rows_to_items(rows)
+    return _rows_to_items(rows, limit=limit)
 
 
 def _fuzzy_fallback(

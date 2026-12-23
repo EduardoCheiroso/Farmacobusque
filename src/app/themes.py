@@ -29,57 +29,106 @@ QMainWindow, QWidget#CentralRoot {{
 QFrame#TopBar {{
     background-color: #BD0000;
     border: none;
-    padding: 6px 12px;
+    padding: 8px 16px;
 }}
 
 QLabel#AppTitle {{
     color: #FFFFFF;
-    font-size: 16px;
+    font-size: 17px;
     font-weight: 700;
-    padding-right: 12px;
+    letter-spacing: 0.3px;
+    padding-right: 16px;
 }}
 
-QPushButton[nav="true"] {{
+QFrame#TopBar QPushButton[nav="true"] {{
     background-color: transparent;
     color: #FFFFFF;
-    border: 1px solid transparent;
-    border-radius: 14px;
-    padding: 6px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 16px;
+    padding: 6px 15px;
     font-weight: 600;
 }}
 
-QPushButton[nav="true"]:hover {{
+QFrame#TopBar QPushButton[nav="true"]:hover {{
     background-color: rgba(255, 255, 255, 0.18);
+    border: 1px solid #FFFFFF;
 }}
 
-QPushButton[nav="true"][active="true"] {{
-    background-color: #FFFFFF;
-    color: #BD0000;
-}}
-
-QComboBox#ThemeSelector {{
+QFrame#TopBar QPushButton[nav="true"][active="true"] {{
     background-color: #FFFFFF;
     color: #BD0000;
     border: 1px solid #FFFFFF;
-    border-radius: 14px;
-    padding: 4px 10px;
-    font-weight: 600;
-    min-width: 115px;
 }}
 
-QComboBox#ThemeSelector QAbstractItemView {{
+QFrame#TopBar QPushButton#ThemeToggleButton {{
+    background-color: transparent;
+    color: #FFFFFF;
+    border: 1px solid #FFFFFF;
+    border-radius: 16px;
+    padding: 6px 14px;
+    font-weight: 600;
+}}
+
+QFrame#TopBar QPushButton#ThemeToggleButton:hover {{
+    background-color: rgba(255, 255, 255, 0.18);
+}}
+
+/* Tela inicial limpa (Hero) */
+QLabel#HeroTitle {{
+    color: #7A0000;
+    font-size: 32px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+}}
+
+QLabel#HeroSubtitle {{
+    color: #6B2C16;
+    font-size: 14px;
+    font-weight: 500;
+}}
+
+QLabel#HeroHint {{
+    color: #7C3D26;
+    font-size: 12px;
+}}
+
+QLineEdit#HeroSearchInput {{
     background-color: #FFFFFF;
     color: #1C1917;
-    selection-background-color: #BD0000;
-    selection-color: #FFFFFF;
+    border: 2px solid #BD0000;
+    border-radius: 24px;
+    padding: 11px 20px;
+    font-size: 15px;
+    min-height: 24px;
 }}
 
+QLineEdit#HeroSearchInput:focus {{
+    border: 2px solid #8F0000;
+}}
+
+QPushButton#HeroSearchButton {{
+    background-color: #BD0000;
+    color: #FFFFFF;
+    border: 2px solid #BD0000;
+    border-radius: 24px;
+    padding: 11px 26px;
+    font-size: 14px;
+    font-weight: 700;
+    min-height: 24px;
+}}
+
+QPushButton#HeroSearchButton:hover {{
+    background-color: #9A0000;
+    border-color: #9A0000;
+}}
+
+/* Barra de busca na tela de resultados */
 QLineEdit#SearchInput {{
     background-color: #FFFFFF;
     color: #1C1917;
     border: 2px solid #BD0000;
-    border-radius: 18px;
-    padding: 8px 16px;
+    border-radius: 20px;
+    padding: 8px 18px;
     font-size: 14px;
 }}
 
@@ -88,13 +137,19 @@ QPushButton[pill="true"] {{
     color: #BD0000;
     border: 1px solid #BD0000;
     border-radius: 16px;
-    padding: 7px 16px;
+    padding: 7px 15px;
     font-weight: 600;
 }}
 
 QPushButton[pill="true"]:hover {{
     background-color: #BD0000;
     color: #FFFFFF;
+}}
+
+QPushButton[pill="true"]:disabled {{
+    background-color: #F5E6DD;
+    color: #B08080;
+    border-color: #D8B4A0;
 }}
 
 QPushButton[accent="true"] {{
@@ -108,25 +163,37 @@ QPushButton[accent="true"] {{
 
 QPushButton[accent="true"]:hover {{
     background-color: #9A0000;
+    border-color: #9A0000;
 }}
 
 QPushButton[accent="true"]:disabled {{
     background-color: #C48A8A;
     border-color: #C48A8A;
+    color: #FFFFFF;
+}}
+
+QSplitter::handle {{
+    background-color: transparent;
+    width: 8px;
 }}
 
 QListWidget#ResultsList {{
     background-color: #FFFFFF;
     color: #1C1917;
     border: 1px solid #E2B89B;
-    border-radius: 10px;
-    padding: 4px;
+    border-radius: 12px;
+    padding: 6px;
+    outline: none;
 }}
 
 QListWidget#ResultsList::item {{
-    padding: 8px 10px;
-    border-bottom: 1px solid #F3E4D8;
-    border-radius: 6px;
+    padding: 10px 12px;
+    border-bottom: 1px solid #F5E8DE;
+    border-radius: 8px;
+}}
+
+QListWidget#ResultsList::item:hover {{
+    background-color: #FFF4EC;
 }}
 
 QListWidget#ResultsList::item:selected {{
@@ -143,46 +210,47 @@ QFrame#DetailCard, QFrame#InfoCard {{
     background-color: #FFFFFF;
     color: #1C1917;
     border: 1px solid #E2B89B;
-    border-radius: 12px;
-    padding: 16px;
+    border-radius: 14px;
+    padding: 20px;
 }}
 
 QFrame#DetailCard QLabel, QFrame#InfoCard QLabel {{
     color: #1C1917;
 }}
 
-QLabel#SourceBadge {{
+QFrame#DetailCard QLabel#SourceBadge {{
     background-color: #BD0000;
     color: #FFFFFF;
-    border-radius: 10px;
-    padding: 3px 10px;
+    border: 1px solid #BD0000;
+    border-radius: 11px;
+    padding: 4px 12px;
     font-size: 11px;
     font-weight: 700;
 }}
 
-QLabel#BulaBadge {{
-    background-color: #FFD9C0;
+QFrame#DetailCard QLabel#BulaBadge {{
+    background-color: #FFF0E6;
     color: #BD0000;
     border: 1px solid #BD0000;
-    border-radius: 10px;
-    padding: 3px 10px;
+    border-radius: 11px;
+    padding: 4px 12px;
     font-size: 11px;
     font-weight: 700;
 }}
 
-QLabel#LitBadge {{
+QFrame#DetailCard QLabel#LitBadge {{
     background-color: #FFFFFF;
     color: #BD0000;
     border: 1px solid #BD0000;
-    border-radius: 10px;
-    padding: 3px 10px;
+    border-radius: 11px;
+    padding: 4px 12px;
     font-size: 11px;
     font-weight: 700;
 }}
 
-QLabel#DetailTitle {{
-    font-size: 18px;
-    font-weight: 700;
+QFrame#DetailCard QLabel#DetailTitle, QFrame#InfoCard QLabel#DetailTitle {{
+    font-size: 20px;
+    font-weight: 800;
     color: #1C1917;
 }}
 
@@ -196,44 +264,56 @@ QLabel#SearchNotice {{
     background-color: #FFFFFF;
     color: #BD0000;
     border: 1px solid #BD0000;
-    border-radius: 8px;
-    padding: 4px 10px;
+    border-radius: 10px;
+    padding: 6px 12px;
     font-size: 12px;
     font-weight: 600;
+}}
+
+QTextEdit, QLineEdit {{
+    background-color: #FFFFFF;
+    color: #1C1917;
+    border: 1px solid #D8B4A0;
+    border-radius: 10px;
+    padding: 6px 10px;
 }}
 
 QFrame#FooterBar {{
     background-color: #BD0000;
     border: none;
-    padding: 8px 12px;
+    padding: 8px 16px;
 }}
 
-QLabel#DisclaimerLabel {{
+QFrame#FooterBar QLabel#DisclaimerLabel {{
     color: #FFFFFF;
     font-size: 11px;
 }}
 
-QLabel#AnvisaDateLabel {{
+QFrame#FooterBar QLabel#AnvisaDateLabel {{
     color: #FFFFFF;
     font-size: 12px;
-    font-weight: 600;
-}}
-
-QLabel#UpdateStatusLabel {{
-    color: #FFFFFF;
-    font-size: 11px;
-}}
-
-QPushButton#UpdateButton {{
-    background-color: #FFFFFF;
-    color: #BD0000;
-    border: none;
-    border-radius: 14px;
-    padding: 6px 14px;
     font-weight: 700;
 }}
 
-QPushButton#UpdateButton:disabled {{
+QFrame#FooterBar QLabel#UpdateStatusLabel {{
+    color: #FFFFFF;
+    font-size: 11px;
+}}
+
+QFrame#FooterBar QPushButton#UpdateButton {{
+    background-color: #FFFFFF;
+    color: #BD0000;
+    border: 1px solid #FFFFFF;
+    border-radius: 15px;
+    padding: 6px 16px;
+    font-weight: 700;
+}}
+
+QFrame#FooterBar QPushButton#UpdateButton:hover {{
+    background-color: #FFEAE0;
+}}
+
+QFrame#FooterBar QPushButton#UpdateButton:disabled {{
     background-color: #E8D5D5;
     color: #7A3B3B;
 }}
@@ -259,72 +339,126 @@ QMainWindow, QWidget#CentralRoot {{
 QFrame#TopBar {{
     background-color: #E61F93;
     border: none;
-    padding: 6px 12px;
+    padding: 8px 16px;
 }}
 
 QLabel#AppTitle {{
     color: #FFFFFF;
-    font-size: 16px;
+    font-size: 17px;
     font-weight: 700;
-    padding-right: 12px;
+    letter-spacing: 0.3px;
+    padding-right: 16px;
 }}
 
-QPushButton[nav="true"] {{
-    background-color: transparent;
+QFrame#TopBar QPushButton[nav="true"] {{
+    background-color: rgba(14, 11, 22, 0.25);
     color: #FFFFFF;
-    border: 1px solid transparent;
-    border-radius: 14px;
-    padding: 6px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 16px;
+    padding: 6px 15px;
     font-weight: 600;
 }}
 
-QPushButton[nav="true"]:hover {{
-    background-color: rgba(255, 255, 255, 0.2);
+QFrame#TopBar QPushButton[nav="true"]:hover {{
+    background-color: rgba(20, 27, 58, 0.65);
+    border: 1px solid #FFFFFF;
 }}
 
-QPushButton[nav="true"][active="true"] {{
+QFrame#TopBar QPushButton[nav="true"][active="true"] {{
     background-color: #141B3A;
     color: #FFFFFF;
     border: 1px solid #FFFFFF;
 }}
 
-QComboBox#ThemeSelector {{
+QFrame#TopBar QPushButton#ThemeToggleButton {{
     background-color: #141B3A;
     color: #FFFFFF;
     border: 1px solid #FFFFFF;
-    border-radius: 14px;
-    padding: 4px 10px;
+    border-radius: 16px;
+    padding: 6px 14px;
     font-weight: 600;
-    min-width: 115px;
 }}
 
-QComboBox#ThemeSelector QAbstractItemView {{
-    background-color: #181A24;
+QFrame#TopBar QPushButton#ThemeToggleButton:hover {{
+    background-color: #242E5C;
+}}
+
+/* Tela inicial limpa (Hero) */
+QLabel#HeroTitle {{
     color: #FFFFFF;
-    selection-background-color: #E61F93;
-    selection-color: #FFFFFF;
+    font-size: 32px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+}}
+
+QLabel#HeroSubtitle {{
+    color: #F2D7F5;
+    font-size: 14px;
+    font-weight: 500;
+}}
+
+QLabel#HeroHint {{
+    color: #D7C6E0;
+    font-size: 12px;
+}}
+
+QLineEdit#HeroSearchInput {{
+    background-color: #181A26;
+    color: #FFFFFF;
+    border: 2px solid #E61F93;
+    border-radius: 24px;
+    padding: 11px 20px;
+    font-size: 15px;
+    min-height: 24px;
+}}
+
+QLineEdit#HeroSearchInput:focus {{
+    border: 2px solid #FF5CB8;
+}}
+
+QPushButton#HeroSearchButton {{
+    background-color: #E61F93;
+    color: #FFFFFF;
+    border: 2px solid #E61F93;
+    border-radius: 24px;
+    padding: 11px 26px;
+    font-size: 14px;
+    font-weight: 700;
+    min-height: 24px;
+}}
+
+QPushButton#HeroSearchButton:hover {{
+    background-color: #C7157D;
+    border-color: #C7157D;
 }}
 
 QLineEdit#SearchInput {{
-    background-color: #181A24;
+    background-color: #181A26;
     color: #FFFFFF;
     border: 2px solid #E61F93;
-    border-radius: 18px;
-    padding: 8px 16px;
+    border-radius: 20px;
+    padding: 8px 18px;
     font-size: 14px;
 }}
 
 QPushButton[pill="true"] {{
-    background-color: #E61F93;
+    background-color: #141B3A;
     color: #FFFFFF;
-    border: 1px solid #FFFFFF;
+    border: 1px solid #E61F93;
     border-radius: 16px;
-    padding: 7px 16px;
+    padding: 7px 15px;
     font-weight: 600;
 }}
 
 QPushButton[pill="true"]:hover {{
-    background-color: #C7157D;
+    background-color: #E61F93;
+    color: #FFFFFF;
+}}
+
+QPushButton[pill="true"]:disabled {{
+    background-color: #1D2136;
+    color: #7D839E;
+    border-color: #3A3F59;
 }}
 
 QPushButton[accent="true"] {{
@@ -338,25 +472,37 @@ QPushButton[accent="true"] {{
 
 QPushButton[accent="true"]:hover {{
     background-color: #C7157D;
+    border-color: #C7157D;
 }}
 
 QPushButton[accent="true"]:disabled {{
-    background-color: #7D4466;
-    border-color: #7D4466;
+    background-color: #6B3658;
+    border-color: #6B3658;
+    color: #CCCCCC;
+}}
+
+QSplitter::handle {{
+    background-color: transparent;
+    width: 8px;
 }}
 
 QListWidget#ResultsList {{
-    background-color: #181A24;
+    background-color: #181A26;
     color: #F5F5F7;
     border: 1px solid #353952;
-    border-radius: 10px;
-    padding: 4px;
+    border-radius: 12px;
+    padding: 6px;
+    outline: none;
 }}
 
 QListWidget#ResultsList::item {{
-    padding: 8px 10px;
+    padding: 10px 12px;
     border-bottom: 1px solid #262A3E;
-    border-radius: 6px;
+    border-radius: 8px;
+}}
+
+QListWidget#ResultsList::item:hover {{
+    background-color: #23273B;
 }}
 
 QListWidget#ResultsList::item:selected {{
@@ -370,49 +516,50 @@ QScrollArea#DetailScroll {{
 }}
 
 QFrame#DetailCard, QFrame#InfoCard {{
-    background-color: #181A24;
+    background-color: #181A26;
     color: #F5F5F7;
     border: 1px solid #353952;
-    border-radius: 12px;
-    padding: 16px;
+    border-radius: 14px;
+    padding: 20px;
 }}
 
 QFrame#DetailCard QLabel, QFrame#InfoCard QLabel {{
     color: #F5F5F7;
 }}
 
-QLabel#SourceBadge {{
+QFrame#DetailCard QLabel#SourceBadge {{
     background-color: #E61F93;
     color: #FFFFFF;
-    border-radius: 10px;
-    padding: 3px 10px;
+    border: 1px solid #E61F93;
+    border-radius: 11px;
+    padding: 4px 12px;
     font-size: 11px;
     font-weight: 700;
 }}
 
-QLabel#BulaBadge {{
+QFrame#DetailCard QLabel#BulaBadge {{
     background-color: #141B3A;
     color: #FFFFFF;
     border: 1px solid #E61F93;
-    border-radius: 10px;
-    padding: 3px 10px;
+    border-radius: 11px;
+    padding: 4px 12px;
     font-size: 11px;
     font-weight: 700;
 }}
 
-QLabel#LitBadge {{
+QFrame#DetailCard QLabel#LitBadge {{
     background-color: #0E0B16;
     color: #FFFFFF;
     border: 1px solid #E61F93;
-    border-radius: 10px;
-    padding: 3px 10px;
+    border-radius: 11px;
+    padding: 4px 12px;
     font-size: 11px;
     font-weight: 700;
 }}
 
-QLabel#DetailTitle {{
-    font-size: 18px;
-    font-weight: 700;
+QFrame#DetailCard QLabel#DetailTitle, QFrame#InfoCard QLabel#DetailTitle {{
+    font-size: 20px;
+    font-weight: 800;
     color: #FFFFFF;
 }}
 
@@ -423,47 +570,59 @@ QLabel#ResultCounter {{
 }}
 
 QLabel#SearchNotice {{
-    background-color: #181A24;
+    background-color: #181A26;
     color: #FFFFFF;
     border: 1px solid #E61F93;
-    border-radius: 8px;
-    padding: 4px 10px;
+    border-radius: 10px;
+    padding: 6px 12px;
     font-size: 12px;
     font-weight: 600;
+}}
+
+QTextEdit, QLineEdit {{
+    background-color: #141826;
+    color: #F5F5F7;
+    border: 1px solid #353952;
+    border-radius: 10px;
+    padding: 6px 10px;
 }}
 
 QFrame#FooterBar {{
     background-color: #E61F93;
     border: none;
-    padding: 8px 12px;
+    padding: 8px 16px;
 }}
 
-QLabel#DisclaimerLabel {{
+QFrame#FooterBar QLabel#DisclaimerLabel {{
     color: #FFFFFF;
     font-size: 11px;
 }}
 
-QLabel#AnvisaDateLabel {{
+QFrame#FooterBar QLabel#AnvisaDateLabel {{
     color: #FFFFFF;
     font-size: 12px;
-    font-weight: 600;
-}}
-
-QLabel#UpdateStatusLabel {{
-    color: #FFFFFF;
-    font-size: 11px;
-}}
-
-QPushButton#UpdateButton {{
-    background-color: #141B3A;
-    color: #FFFFFF;
-    border: 1px solid #FFFFFF;
-    border-radius: 14px;
-    padding: 6px 14px;
     font-weight: 700;
 }}
 
-QPushButton#UpdateButton:disabled {{
+QFrame#FooterBar QLabel#UpdateStatusLabel {{
+    color: #FFFFFF;
+    font-size: 11px;
+}}
+
+QFrame#FooterBar QPushButton#UpdateButton {{
+    background-color: #141B3A;
+    color: #FFFFFF;
+    border: 1px solid #FFFFFF;
+    border-radius: 15px;
+    padding: 6px 16px;
+    font-weight: 700;
+}}
+
+QFrame#FooterBar QPushButton#UpdateButton:hover {{
+    background-color: #242E5C;
+}}
+
+QFrame#FooterBar QPushButton#UpdateButton:disabled {{
     background-color: #3A3F59;
     color: #CCCCCC;
 }}

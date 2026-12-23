@@ -28,6 +28,7 @@ __pycache__/
 # Empacotamento / build (PyInstaller)
 build/
 dist/
+release/
 *.spec
 EnciclopediaMedicamentos-linux.tar.gz
 

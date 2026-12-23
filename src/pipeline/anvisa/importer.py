@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import csv
+import re
 import sqlite3
+import urllib.parse
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -29,6 +31,105 @@ from src.pipeline.anvisa.normalize import (
 
 ANVISA_CSV_ENCODING = "iso-8859-1"
 ANVISA_CSV_DELIMITER = ";"
+
+EXCLUDED_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "baixo risco",
+        "dinamizado",
+        "gases medicinais",
+    }
+)
+
+_CONC_RE = re.compile(
+    r"\b\d+(?:[.,]\d+)?\s*(?:MG/ML|MCG/ML|UI/ML|MG/G|MCG/G|G/ML|MG/DOSE|MCG/DOSE|MG|MCG|UG|G|UI|%|ML)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_concentrations_from_text(text: str | None) -> list[str]:
+    cleaned = clean_text(text)
+    if not cleaned:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+    for m in _CONC_RE.findall(cleaned):
+        norm = re.sub(r"\s+", " ", m).strip().lower()
+        if norm not in seen:
+            seen.add(norm)
+            found.append(norm)
+    return found
+
+
+def _load_enrichment_maps(
+    csv_path: Path,
+    restricao_csv_path: Path | None = None,
+    precos_csv_path: Path | None = None,
+) -> tuple[dict[str, dict[str, set[str]]], dict[str, dict[str, set[str]]], dict[str, str]]:
+    """Carrega mapas auxiliares de TA_RESTRICAO_MEDICAMENTO.csv e TA_PRECOS_MEDICAMENTOS.csv."""
+    restr_map: dict[str, dict[str, set[str]]] = {}
+    precos_by_reg: dict[str, dict[str, set[str]]] = {}
+    cas_by_subst: dict[str, str] = {}
+
+    r_path = restricao_csv_path or (csv_path.parent / "TA_RESTRICAO_MEDICAMENTO.csv")
+    if r_path.exists():
+        with r_path.open("r", encoding=ANVISA_CSV_ENCODING, newline="") as fh:
+            reader = csv.DictReader(fh, delimiter=ANVISA_CSV_DELIMITER)
+            for row in reader:
+                prod_key = normalize_key(row.get("NO_PRODUTO"))
+                if not prod_key:
+                    continue
+                bucket = restr_map.setdefault(
+                    prod_key,
+                    {
+                        "formas": set(),
+                        "concentracoes": set(),
+                        "categorias": set(),
+                        "restricao_uso": set(),
+                        "restricao_prescricao": set(),
+                        "restrito_hospital": set(),
+                    },
+                )
+                forma = clean_text(row.get("DS_FORMA_FISICA"))
+                if forma:
+                    bucket["formas"].add(forma)
+                cat_prod = clean_text(row.get("DS_CATEGORIA_PRODUTO"))
+                if cat_prod:
+                    bucket["categorias"].add(cat_prod)
+                ruso = clean_text(row.get("DS_RESTRICAO_USO"))
+                if ruso:
+                    bucket["restricao_uso"].add(ruso)
+                rpresc = clean_text(row.get("DS_RESTRICAO_PRESCRICAO"))
+                if rpresc:
+                    bucket["restricao_prescricao"].add(rpresc)
+                rhosp = clean_text(row.get("ST_RESTRITO_HOSPITAL"))
+                if rhosp:
+                    bucket["restrito_hospital"].add(rhosp)
+
+    p_path = precos_csv_path or (csv_path.parent / "TA_PRECOS_MEDICAMENTOS.csv")
+    if p_path.exists():
+        with p_path.open("r", encoding=ANVISA_CSV_ENCODING, newline="") as fh:
+            reader = csv.DictReader(fh, delimiter=ANVISA_CSV_DELIMITER)
+            for row in reader:
+                reg_raw = clean_text(row.get("NU_REGISTRO"))
+                ap_desc = clean_text(row.get("DS_APRESENTACAO"))
+                subst_key = normalize_key(row.get("DS_SUBSTANCIA"))
+                cas = clean_text(row.get("DS_CAS"))
+                if subst_key and cas and cas != "99999-99-9" and subst_key not in cas_by_subst:
+                    cas_by_subst[subst_key] = cas
+                if not reg_raw or not ap_desc:
+                    continue
+                reg9 = re.sub(r"\D+", "", reg_raw)[:9]
+                if not reg9:
+                    continue
+                bucket = precos_by_reg.setdefault(
+                    reg9, {"apresentacoes": set(), "concentracoes": set()}
+                )
+                if len(bucket["apresentacoes"]) < 12:
+                    bucket["apresentacoes"].add(ap_desc)
+                for c in _extract_concentrations_from_text(ap_desc):
+                    bucket["concentracoes"].add(c)
+
+    return restr_map, precos_by_reg, cas_by_subst
 
 REQUIRED_COLUMNS: tuple[str, ...] = (
     "NU_PROCESSO",
@@ -160,11 +261,16 @@ def import_anvisa_csv(
     limit: int | None = None,
     max_rejected_samples: int = 50,
     encoding: str = ANVISA_CSV_ENCODING,
+    restricao_csv_path: Path | None = None,
+    precos_csv_path: Path | None = None,
 ) -> ImportReport:
     """Importa TA_CONSULTA_MEDICAMENTOS.CSV para regulatorio.db de forma transacional."""
     csv_path = Path(csv_path)
     db_path = Path(db_path)
     meta = metadata or load_or_build_metadata(csv_path, url=ANVISA_CSV_URL)
+    restr_map, precos_by_reg, cas_by_subst = _load_enrichment_maps(
+        csv_path, restricao_csv_path=restricao_csv_path, precos_csv_path=precos_csv_path
+    )
 
     init_database(db_path, "regulatorio")
 
@@ -276,13 +382,47 @@ def import_anvisa_csv(
                             )
                         continue
 
+                    categoria_reg = clean_text(row.get("DS_TIPO_CATEGORIA_REGULATORIA"))
+                    cat_norm = normalize_key(categoria_reg)
+                    substancias_raw = clean_text(row.get("SUBSTANCIAS_MEDICAMENTOS"))
+                    tipo_aut_raw = clean_text(row.get("TIPO_AUTORIZACAO"))
+
+                    if cat_norm in EXCLUDED_CATEGORIES or (
+                        normalize_key(tipo_aut_raw) == "notificado" and not substancias_raw
+                    ):
+                        reason = "categoria_nao_medicamento"
+                        rejection_counter[reason] += 1
+                        if len(rejected_samples) < max_rejected_samples:
+                            rejected_samples.append(
+                                RejectedRow(
+                                    line_number=line_number,
+                                    reason=reason,
+                                    produto=nome_produto,
+                                    numero_registro=numero_registro,
+                                )
+                            )
+                        continue
+
+                    if not substancias_raw:
+                        reason = "sem_principio_ativo"
+                        rejection_counter[reason] += 1
+                        if len(rejected_samples) < max_rejected_samples:
+                            rejected_samples.append(
+                                RejectedRow(
+                                    line_number=line_number,
+                                    reason=reason,
+                                    produto=nome_produto,
+                                    numero_registro=numero_registro,
+                                )
+                            )
+                        continue
+
                     if data_documento is None:
                         dt_etl = parse_anvisa_date(row.get("DT_CARGA_ETL"))
                         if dt_etl:
                             data_documento = dt_etl
 
                     # 1. Princípio ativo e sinônimos
-                    substancias_raw = clean_text(row.get("SUBSTANCIAS_MEDICAMENTOS"))
                     substancias = split_csv_list(substancias_raw)
                     codigo_atc = clean_text(row.get("CO_ATC"))
                     codigos_subst = split_csv_list(row.get("CO_SUBSTANCIA"))
@@ -293,13 +433,14 @@ def import_anvisa_csv(
                         pa_id = pa_cache.get(subst_key)
                         if pa_id is None:
                             cod_sub = codigos_subst[idx] if idx < len(codigos_subst) else None
+                            cod_cas = cas_by_subst.get(subst_key)
                             pa_id = conn.execute(
                                 """
                                 INSERT INTO principio_ativo (
-                                    nome, nome_normalizado, codigo_substancia, codigo_atc, fonte_id
-                                ) VALUES (?, ?, ?, ?, ?)
+                                    nome, nome_normalizado, codigo_substancia, codigo_cas, codigo_atc, fonte_id
+                                ) VALUES (?, ?, ?, ?, ?, ?)
                                 """,
-                                (subst_nome, subst_key, cod_sub, codigo_atc, fonte_id),
+                                (subst_nome, subst_key, cod_sub, cod_cas, codigo_atc, fonte_id),
                             ).lastrowid
                             pa_cache[subst_key] = pa_id
                         if idx == 0:
@@ -336,24 +477,48 @@ def import_anvisa_csv(
                             ).lastrowid
                             fab_cache[fab_key] = fab_id
 
-                    # 3. Produto
+                    # 3. Produto (enriquecido com TA_RESTRICAO_MEDICAMENTO e TA_PRECOS_MEDICAMENTOS)
                     nome_norm = normalize_key(nome_produto)
-                    categoria_reg = clean_text(row.get("DS_TIPO_CATEGORIA_REGULATORIA"))
                     referencia_texto = clean_text(row.get("DS_REFERENCIA"))
                     co_seq_produto = _parse_int(row.get("CO_SEQ_PRODUTO"))
                     tarja = clean_text(row.get("CO_TARJA"))
-                    restricao = clean_text(row.get("CO_RESTRICAO"))
-                    forma_fisica = clean_text(row.get("CO_FORMA_FISICA"))
+                    restr_info = restr_map.get(nome_norm)
+                    restricao_uso = (
+                        ", ".join(sorted(restr_info["restricao_uso"]))
+                        if restr_info and restr_info["restricao_uso"]
+                        else clean_text(row.get("CO_RESTRICAO"))
+                    )
+                    restricao_prescricao = (
+                        ", ".join(sorted(restr_info["restricao_prescricao"]))
+                        if restr_info and restr_info["restricao_prescricao"]
+                        else None
+                    )
+                    restrito_hospital = (
+                        ", ".join(sorted(restr_info["restrito_hospital"]))
+                        if restr_info and restr_info["restrito_hospital"]
+                        else None
+                    )
+                    forma_fisica = (
+                        ", ".join(sorted(restr_info["formas"]))
+                        if restr_info and restr_info["formas"]
+                        else clean_text(row.get("CO_FORMA_FISICA"))
+                    )
+                    classe_terapeutica = (
+                        ", ".join(sorted(restr_info["categorias"]))
+                        if restr_info and restr_info["categorias"]
+                        else None
+                    )
                     situacao = clean_text(row.get("VALIDADE_SITUACAO"))
+                    url_bulario = f"{BULARIO_BASE_URL}?nomeProduto={urllib.parse.quote(nome_produto)}"
 
                     produto_id = conn.execute(
                         """
                         INSERT INTO produto (
                             co_seq_produto, nome_comercial, nome_normalizado, categoria_regulatoria,
-                            principio_ativo_id, principio_ativo_texto, fabricante_id,
-                            codigo_atc, tarja, restricao_uso, forma_fisica,
-                            referencia_texto, url_bulario, data_bula, fonte_id
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            principio_ativo_id, principio_ativo_texto, fabricante_id, classe_terapeutica,
+                            codigo_atc, tarja, restricao_uso, restricao_prescricao, restrito_hospital,
+                            forma_fisica, referencia_texto, url_bulario, data_bula, fonte_id
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             co_seq_produto,
@@ -363,12 +528,15 @@ def import_anvisa_csv(
                             primary_pa_id,
                             substancias_raw,
                             fab_id,
+                            classe_terapeutica,
                             codigo_atc,
                             tarja,
-                            restricao,
+                            restricao_uso,
+                            restricao_prescricao,
+                            restrito_hospital,
                             forma_fisica,
                             referencia_texto,
-                            BULARIO_BASE_URL,
+                            url_bulario,
                             None,
                             fonte_id,
                         ),
@@ -410,25 +578,61 @@ def import_anvisa_csv(
                             ),
                         )
 
-                    # 5. Apresentação consolidada por produto (evita expandir >3,4M IDs sem texto individual)
+                    # 5. Apresentação consolidada enriquecida com concentrações e apresentações reais
                     apresentacao_ids = split_csv_list(row.get("CO_SEQ_APRESENTACAO_PRODUTO"))
                     complemento = clean_text(row.get("COMPLEMENTO"))
                     sit_ap = clean_text(row.get("TP_SITUACAO_APRESENTACAO"))
                     disp_frac = clean_text(row.get("ST_DISPENSA_FRACIONADA"))
-                    if apresentacao_ids or complemento:
+                    reg9 = re.sub(r"\D+", "", numero_registro)[:9] if numero_registro else ""
+                    preco_info = precos_by_reg.get(reg9) if reg9 else None
+
+                    conc_set: set[str] = set()
+                    if preco_info and preco_info["concentracoes"]:
+                        conc_set.update(preco_info["concentracoes"])
+                    if restr_info and restr_info["concentracoes"]:
+                        conc_set.update(restr_info["concentracoes"])
+                    conc_str = ", ".join(sorted(conc_set)[:12]) if conc_set else None
+
+                    if preco_info and preco_info["apresentacoes"]:
+                        for ap_text in sorted(preco_info["apresentacoes"])[:8]:
+                            conn.execute(
+                                """
+                                INSERT INTO apresentacao (
+                                    produto_id, co_seq_apresentacao, descricao, concentracao,
+                                    forma_fisica, situacao, dispensa_fracionada, tarja, fonte_id
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                """,
+                                (
+                                    produto_id,
+                                    None,
+                                    ap_text,
+                                    conc_str,
+                                    forma_fisica,
+                                    sit_ap,
+                                    disp_frac,
+                                    tarja,
+                                    fonte_id,
+                                ),
+                            )
+                    elif apresentacao_ids or complemento or conc_str:
                         ap_codes_str = ", ".join(apresentacao_ids) if apresentacao_ids else None
-                        desc = complemento or f"{len(apresentacao_ids)} apresentação(ões) registrada(s) na ANVISA"
+                        desc = complemento or (
+                            f"{len(apresentacao_ids)} apresentação(ões) registrada(s) na ANVISA"
+                            if apresentacao_ids
+                            else "Apresentação registrada na ANVISA"
+                        )
                         conn.execute(
                             """
                             INSERT INTO apresentacao (
-                                produto_id, co_seq_apresentacao, descricao, forma_fisica,
-                                situacao, dispensa_fracionada, tarja, fonte_id
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                produto_id, co_seq_apresentacao, descricao, concentracao,
+                                forma_fisica, situacao, dispensa_fracionada, tarja, fonte_id
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             (
                                 produto_id,
                                 ap_codes_str,
                                 desc,
+                                conc_str,
                                 forma_fisica,
                                 sit_ap,
                                 disp_frac,

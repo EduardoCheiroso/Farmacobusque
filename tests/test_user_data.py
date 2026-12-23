@@ -246,6 +246,7 @@ def test_main_window_user_features_offscreen(tmp_path: Path, monkeypatch: pytest
 
     app = QApplication.instance() or QApplication([])
     win = MainWindow(regulatorio_db_path=reg_db, user_data_dir=tmp_path / "user")
+    win.perform_search("MedUI")
     app.processEvents()
 
     # Favoritar e checar aba Favoritos

@@ -197,14 +197,15 @@ def test_main_window_displays_bula_and_handles_missing_conteudo_db(tmp_path: Pat
 
     app = QApplication.instance() or QApplication([])
 
-    # 1. Sem conteudo.db -> mensagem limpa sem erro
+    # 1. Sem conteudo.db -> 4 seções clínicas presentes com mensagem honesta sem erro
     win_no_bula = MainWindow(
         regulatorio_db_path=reg_db,
         conteudo_db_path=tmp_path / "inexistente.db",
     )
+    win_no_bula.perform_search("RefAlfa")
     app.processEvents()
     assert win_no_bula.bula_badge.isHidden()
-    assert "ainda não disponível" in win_no_bula.detail_body.text()
+    assert "Ainda não extraído da bula" in win_no_bula.detail_body.text()
     win_no_bula.close()
 
     # 2. Com conteudo.db populado -> selo "Extraído automaticamente da bula" e seções visíveis
@@ -224,6 +225,7 @@ def test_main_window_displays_bula_and_handles_missing_conteudo_db(tmp_path: Pat
     import_bulas_to_conteudo_db(cache_dir=cache_bulas, conteudo_db_path=cont_db)
 
     win_with_bula = MainWindow(regulatorio_db_path=reg_db, conteudo_db_path=cont_db)
+    win_with_bula.perform_search("RefAlfa")
     app.processEvents()
     assert not win_with_bula.bula_badge.isHidden()
     assert win_with_bula.bula_badge.text() == "Extraído automaticamente da bula"
