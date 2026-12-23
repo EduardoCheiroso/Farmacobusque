@@ -1,10 +1,10 @@
 # PROJECT_STATUS
 
-Etapa atual: Etapa 4 concluída (aguardando Etapa 5).
-Concluídas: Etapas 1 (fontes), 2 (estrutura/PySide6), 3 (schemas 5 DBs), 4 (importador ANVISA + carga completa).
-Pendências: Etapas 5 a 12; confirmar deep-link do Bulário e intercambialidade formal de similares.
+Etapa atual: Etapa 5 concluída (aguardando Etapa 6).
+Concluídas: Etapas 1 (fontes), 2 (estrutura), 3 (schemas 5 DBs), 4 (importador ANVISA), 5 (atualização incremental).
+Pendências: Etapas 6 a 12; confirmar deep-link do Bulário e intercambialidade formal de similares.
 Observações para o próximo agente:
-- Importador ANVISA em src/pipeline/anvisa/ (independente da UI, cache em cache/anvisa/ ignorado no Git).
-- Carga completa em data/regulatorio.db: 224.505 produtos, 209.092 registros, 4.225 princípios ativos, 106.361 relações (similares=nao_confirmada), 6.152 rejeitadas (N?O DECLARADO); integrity/FK ok.
-- Fixture real offline em tests/fixtures/anvisa_sample.csv (46 linhas).
-- Testes: '.venv/bin/python -m pytest -v' → 9 passed.
+- Serviço desacoplado da UI em src/db/regulatorio_updater.py (exportado em src/db/__init__.py).
+- Cópia em pasta do usuário com substituição+backup se data/regulatorio.db for mais novo (ensure_user_regulatorio_db).
+- Atualização via ETag/Last-Modified, timeout curto/silencioso offline, validação prévia de colunas, backup SQLite, diff sem apagar registros, rótulo 'Dados da ANVISA de DD/MM/AAAA'.
+- Testes: '.venv/bin/python -m pytest -v' → 13 passed (100% offline).
