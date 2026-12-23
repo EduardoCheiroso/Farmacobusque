@@ -160,6 +160,16 @@ QLabel#SourceBadge {{
     font-weight: 700;
 }}
 
+QLabel#BulaBadge {{
+    background-color: #FFD9C0;
+    color: #BD0000;
+    border: 1px solid #BD0000;
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}}
+
 QLabel#DetailTitle {{
     font-size: 18px;
     font-weight: 700;
@@ -364,6 +374,16 @@ QFrame#DetailCard QLabel, QFrame#InfoCard QLabel {{
 QLabel#SourceBadge {{
     background-color: #E61F93;
     color: #FFFFFF;
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}}
+
+QLabel#BulaBadge {{
+    background-color: #141B3A;
+    color: #FFFFFF;
+    border: 1px solid #E61F93;
     border-radius: 10px;
     padding: 3px 10px;
     font-size: 11px;

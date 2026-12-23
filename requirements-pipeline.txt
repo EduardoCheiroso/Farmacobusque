@@ -1,0 +1,2 @@
+# Dependências exclusivas dos pipelines de construção (NUNCA empacotadas no app final)
+pypdf>=5.0,<7

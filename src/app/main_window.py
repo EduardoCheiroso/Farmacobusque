@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html as html_lib
 from pathlib import Path
 from typing import Callable
 
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.app.conteudo_repo import get_bula_sections
 from src.app.regulatorio_repo import (
     MAX_SEARCH_RESULTS,
     ProductDetail,
@@ -43,6 +45,7 @@ from src.db import (
     ensure_user_databases,
     ensure_user_regulatorio_db,
     get_anvisa_data_label,
+    get_bundled_data_dir,
     update_regulatorio_from_remote,
 )
 from src.pipeline.anvisa.download import BULARIO_BASE_URL
@@ -81,6 +84,7 @@ class MainWindow(QMainWindow):
     def __init__(
         self,
         regulatorio_db_path: Path | None = None,
+        conteudo_db_path: Path | None = None,
         user_data_dir: Path | None = None,
         initial_theme: str = THEME_AUTO,
         update_fn: Callable[..., UpdateResult] = update_regulatorio_from_remote,
@@ -93,6 +97,11 @@ class MainWindow(QMainWindow):
         self._update_worker: _UpdateWorker | None = None
         self._current_detail: ProductDetail | None = None
         self._theme_mode = initial_theme
+        self.conteudo_db_path = (
+            Path(conteudo_db_path)
+            if conteudo_db_path is not None
+            else get_bundled_data_dir() / "conteudo.db"
+        )
 
         if regulatorio_db_path is not None:
             self.regulatorio_db_path = Path(regulatorio_db_path)
@@ -257,6 +266,11 @@ class MainWindow(QMainWindow):
         self.source_badge = QLabel("Registro ANVISA")
         self.source_badge.setObjectName("SourceBadge")
         badge_row.addWidget(self.source_badge)
+
+        self.bula_badge = QLabel("Extraído automaticamente da bula")
+        self.bula_badge.setObjectName("BulaBadge")
+        self.bula_badge.setVisible(False)
+        badge_row.addWidget(self.bula_badge)
         badge_row.addStretch(1)
 
         self.bulario_button = QPushButton("Abrir no Bulário ANVISA")
@@ -499,6 +513,33 @@ class MainWindow(QMainWindow):
             else "não encontrado"
         )
 
+        bula_sections = get_bula_sections(
+            self.conteudo_db_path, detail.produto_id, detail.numero_registro
+        )
+        if bula_sections:
+            self.bula_badge.setVisible(True)
+            first_bula = bula_sections[0]
+            sec_blocks = []
+            for sec in bula_sections:
+                safe_content = html_lib.escape(sec.conteudo).replace("\n", "<br>")
+                sec_blocks.append(f"<p><b>{html_lib.escape(sec.titulo)}:</b><br>{safe_content}</p>")
+            bula_html = (
+                f"<hr>"
+                f"<h3>Informações da Bula</h3>"
+                f"<p><i>{html_lib.escape(first_bula.rotulo_origem)}</i> &nbsp;|&nbsp; "
+                f"<b>Data da bula:</b> {html_lib.escape(first_bula.data_bula)} &nbsp;|&nbsp; "
+                f"<a href='{html_lib.escape(first_bula.url_fonte)}'>Bulário ANVISA</a></p>"
+                f"{''.join(sec_blocks)}"
+            )
+        else:
+            self.bula_badge.setVisible(False)
+            bula_html = (
+                "<hr>"
+                "<h3>Informações da Bula</h3>"
+                "<p>Conteúdo de bula ainda não disponível para este medicamento. "
+                "Utilize o botão <b>Abrir no Bulário ANVISA</b> para consultar o documento oficial.</p>"
+            )
+
         html = (
             f"<p><b>Princípio ativo:</b> {detail.principio_ativo}</p>"
             f"<p><b>Categoria regulatória:</b> {detail.categoria_regulatoria} &nbsp;|&nbsp; "
@@ -517,6 +558,7 @@ class MainWindow(QMainWindow):
             f"<p><b>Fonte:</b> <a href='{detail.url_fonte}'>{detail.url_fonte}</a><br>"
             f"<b>Data do documento:</b> {detail.data_documento} &nbsp;|&nbsp; "
             f"<b>Coleta:</b> {detail.data_coleta}</p>"
+            f"{bula_html}"
         )
         self.detail_body.setText(html)
         return detail
