@@ -1,0 +1,537 @@
+"""Janela principal leve do Farmacobusque em PySide6 (Etapa 6)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable
+
+from PySide6.QtCore import Qt, QThread, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from src.app.regulatorio_repo import (
+    MAX_SEARCH_RESULTS,
+    ProductDetail,
+    get_product_detail,
+    search_products,
+)
+from src.app.themes import (
+    THEME_AUTO,
+    THEME_DARK,
+    THEME_LIGHT,
+    get_stylesheet,
+    resolve_effective_theme,
+)
+from src.db import (
+    UpdateResult,
+    ensure_user_databases,
+    ensure_user_regulatorio_db,
+    get_anvisa_data_label,
+    update_regulatorio_from_remote,
+)
+from src.pipeline.anvisa.download import BULARIO_BASE_URL
+
+DISCLAIMER_TEXT = (
+    "As informações são reunidas automaticamente de fontes públicas e podem conter erros, "
+    "estar incompletas ou desatualizadas. Confira sempre o documento original pelo link. "
+    "Este programa não substitui profissional de saúde."
+)
+
+
+class _UpdateWorker(QThread):
+    """Executa atualização de regulatorio.db em thread separada sem travar a interface."""
+
+    finished_update = Signal(object)
+
+    def __init__(
+        self,
+        db_path: Path,
+        cache_dir: Path,
+        update_fn: Callable[..., UpdateResult] = update_regulatorio_from_remote,
+    ) -> None:
+        super().__init__()
+        self._db_path = db_path
+        self._cache_dir = cache_dir
+        self._update_fn = update_fn
+
+    def run(self) -> None:
+        result = self._update_fn(db_path=self._db_path, cache_dir=self._cache_dir)
+        self.finished_update.emit(result)
+
+
+class MainWindow(QMainWindow):
+    """Janela principal do Farmacobusque conectada ao regulatorio.db."""
+
+    def __init__(
+        self,
+        regulatorio_db_path: Path | None = None,
+        user_data_dir: Path | None = None,
+        initial_theme: str = THEME_AUTO,
+        update_fn: Callable[..., UpdateResult] = update_regulatorio_from_remote,
+    ) -> None:
+        super().__init__()
+        self.setWindowTitle("Farmacobusque — Enciclopédia de Medicamentos")
+        self.resize(1120, 720)
+
+        self._update_fn = update_fn
+        self._update_worker: _UpdateWorker | None = None
+        self._current_detail: ProductDetail | None = None
+        self._theme_mode = initial_theme
+
+        if regulatorio_db_path is not None:
+            self.regulatorio_db_path = Path(regulatorio_db_path)
+            self._cache_dir = self.regulatorio_db_path.parent / "cache"
+        else:
+            ensure_user_databases(override_dir=user_data_dir)
+            self.regulatorio_db_path, _, _ = ensure_user_regulatorio_db(user_data_dir=user_data_dir)
+            self._cache_dir = self.regulatorio_db_path.parent / "cache"
+
+        self._nav_buttons: dict[str, QPushButton] = {}
+        self._build_ui()
+        self._setup_shortcuts()
+        self.apply_theme(self._theme_mode)
+        self.refresh_anvisa_date()
+        self.perform_search("")
+
+    def _build_ui(self) -> None:
+        central = QWidget(self)
+        central.setObjectName("CentralRoot")
+        root_layout = QVBoxLayout(central)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        # 1. Barra superior de navegação
+        root_layout.addWidget(self._build_top_bar())
+
+        # 2. Conteúdo central (páginas)
+        self.pages = QStackedWidget()
+        self._page_indices: dict[str, int] = {}
+        self._page_indices["busca"] = self.pages.addWidget(self._build_search_page())
+        self._page_indices["favoritos"] = self.pages.addWidget(
+            self._build_placeholder_page(
+                "Favoritos",
+                "Sua lista de medicamentos favoritos ficará disponível aqui na Etapa 11 "
+                "(salva localmente em biblioteca.db, sem conta ou login).",
+            )
+        )
+        self._page_indices["colecoes"] = self.pages.addWidget(
+            self._build_placeholder_page(
+                "Coleções",
+                "Suas coleções personalizadas ficarão disponíveis aqui na Etapa 11, "
+                "com suporte a exportação e importação em JSON.",
+            )
+        )
+        self._page_indices["ajuda"] = self.pages.addWidget(
+            self._build_placeholder_page(
+                "Ajuda",
+                "• Use Ctrl+K a qualquer momento para focar a barra de busca.\n"
+                "• Pesquise por nome comercial, princípio ativo ou número de registro.\n"
+                "• Use 'Abrir no Bulário ANVISA' na ficha para copiar o registro/nome e consultar a bula oficial.\n"
+                "• Este programa não mostra posologia e não substitui profissional de saúde.",
+            )
+        )
+        self._page_indices["configuracoes"] = self.pages.addWidget(self._build_settings_page())
+        root_layout.addWidget(self.pages, stretch=1)
+
+        # 3. Rodapé fixo sempre visível
+        root_layout.addWidget(self._build_footer_bar())
+
+        self.setCentralWidget(central)
+        self.switch_page("busca")
+
+    def _build_top_bar(self) -> QFrame:
+        bar = QFrame()
+        bar.setObjectName("TopBar")
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(8)
+
+        title = QLabel("Farmacobusque")
+        title.setObjectName("AppTitle")
+        layout.addWidget(title)
+
+        nav_specs = [
+            ("busca", "Busca"),
+            ("favoritos", "Favoritos"),
+            ("colecoes", "Coleções"),
+            ("ajuda", "Ajuda"),
+            ("configuracoes", "Configurações"),
+        ]
+        for key, label in nav_specs:
+            btn = QPushButton(label)
+            btn.setProperty("nav", True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _checked=False, k=key: self.switch_page(k))
+            self._nav_buttons[key] = btn
+            layout.addWidget(btn)
+
+        layout.addStretch(1)
+
+        theme_label = QLabel("Tema:")
+        theme_label.setProperty("nav", True)
+        layout.addWidget(theme_label)
+
+        self.theme_selector = QComboBox()
+        self.theme_selector.setObjectName("ThemeSelector")
+        self.theme_selector.addItem("Automático", THEME_AUTO)
+        self.theme_selector.addItem("Claro", THEME_LIGHT)
+        self.theme_selector.addItem("Escuro", THEME_DARK)
+        idx = self.theme_selector.findData(self._theme_mode)
+        if idx >= 0:
+            self.theme_selector.setCurrentIndex(idx)
+        self.theme_selector.currentIndexChanged.connect(self._on_theme_changed)
+        layout.addWidget(self.theme_selector)
+
+        return bar
+
+    def _build_search_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(16, 14, 16, 12)
+        layout.setSpacing(10)
+
+        # Barra de busca única
+        search_row = QHBoxLayout()
+        search_row.setSpacing(8)
+
+        self.search_input = QLineEdit()
+        self.search_input.setObjectName("SearchInput")
+        self.search_input.setPlaceholderText("Pesquise o que quiser (Ctrl+K)")
+        self.search_input.returnPressed.connect(lambda: self.perform_search(self.search_input.text()))
+        search_row.addWidget(self.search_input, stretch=1)
+
+        self.search_button = QPushButton("Buscar")
+        self.search_button.setProperty("pill", True)
+        self.search_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.search_button.clicked.connect(lambda: self.perform_search(self.search_input.text()))
+        search_row.addWidget(self.search_button)
+
+        layout.addLayout(search_row)
+
+        self.result_counter = QLabel("")
+        self.result_counter.setObjectName("ResultCounter")
+        layout.addWidget(self.result_counter)
+
+        # Splitter: lista de resultados + painel da ficha
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        self.results_list = QListWidget()
+        self.results_list.setObjectName("ResultsList")
+        self.results_list.currentItemChanged.connect(self._on_result_selected)
+        splitter.addWidget(self.results_list)
+
+        self.detail_scroll = QScrollArea()
+        self.detail_scroll.setObjectName("DetailScroll")
+        self.detail_scroll.setWidgetResizable(True)
+        self.detail_scroll.setFrameShape(QFrame.Shape.NoFrame)
+
+        self.detail_card = QFrame()
+        self.detail_card.setObjectName("DetailCard")
+        detail_layout = QVBoxLayout(self.detail_card)
+        detail_layout.setSpacing(10)
+        detail_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+        badge_row = QHBoxLayout()
+        self.source_badge = QLabel("Registro ANVISA")
+        self.source_badge.setObjectName("SourceBadge")
+        badge_row.addWidget(self.source_badge)
+        badge_row.addStretch(1)
+
+        self.bulario_button = QPushButton("Abrir no Bulário ANVISA")
+        self.bulario_button.setProperty("accent", True)
+        self.bulario_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.bulario_button.setEnabled(False)
+        self.bulario_button.clicked.connect(self.open_current_in_bulario)
+        badge_row.addWidget(self.bulario_button)
+        detail_layout.addLayout(badge_row)
+
+        self.detail_title = QLabel("Selecione um medicamento na lista para visualizar a ficha.")
+        self.detail_title.setObjectName("DetailTitle")
+        self.detail_title.setWordWrap(True)
+        detail_layout.addWidget(self.detail_title)
+
+        self.detail_body = QLabel("")
+        self.detail_body.setObjectName("DetailBody")
+        self.detail_body.setWordWrap(True)
+        self.detail_body.setTextFormat(Qt.TextFormat.RichText)
+        self.detail_body.setOpenExternalLinks(True)
+        self.detail_body.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        detail_layout.addWidget(self.detail_body)
+
+        self.detail_scroll.setWidget(self.detail_card)
+        splitter.addWidget(self.detail_scroll)
+        splitter.setSizes([360, 720])
+
+        layout.addWidget(splitter, stretch=1)
+        return page
+
+    def _build_placeholder_page(self, title: str, message: str) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(24, 24, 24, 24)
+        card = QFrame()
+        card.setObjectName("InfoCard")
+        card_layout = QVBoxLayout(card)
+        card_layout.setSpacing(10)
+
+        lbl_title = QLabel(title)
+        lbl_title.setObjectName("DetailTitle")
+        card_layout.addWidget(lbl_title)
+
+        lbl_msg = QLabel(message)
+        lbl_msg.setWordWrap(True)
+        card_layout.addWidget(lbl_msg)
+        card_layout.addStretch(1)
+
+        layout.addWidget(card)
+        layout.addStretch(1)
+        return page
+
+    def _build_settings_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(24, 24, 24, 24)
+        card = QFrame()
+        card.setObjectName("InfoCard")
+        card_layout = QVBoxLayout(card)
+        card_layout.setSpacing(10)
+
+        lbl_title = QLabel("Sistema / Configurações")
+        lbl_title.setObjectName("DetailTitle")
+        card_layout.addWidget(lbl_title)
+
+        self.settings_summary = QLabel(
+            "Os dados pessoais (biblioteca.db, notas.db e correcoes.db) e a cópia atualizável de "
+            "regulatorio.db ficam na pasta de dados do usuário, sem conta ou senha.\n"
+            "Botões de backup, restauração e compartilhamento JSON serão habilitados na Etapa 11."
+        )
+        self.settings_summary.setWordWrap(True)
+        card_layout.addWidget(self.settings_summary)
+        card_layout.addStretch(1)
+
+        layout.addWidget(card)
+        layout.addStretch(1)
+        return page
+
+    def _build_footer_bar(self) -> QFrame:
+        footer = QFrame()
+        footer.setObjectName("FooterBar")
+        layout = QHBoxLayout(footer)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(12)
+
+        self.disclaimer_label = QLabel(DISCLAIMER_TEXT)
+        self.disclaimer_label.setObjectName("DisclaimerLabel")
+        self.disclaimer_label.setWordWrap(True)
+        layout.addWidget(self.disclaimer_label, stretch=3)
+
+        right_col = QVBoxLayout()
+        right_col.setSpacing(2)
+        self.anvisa_date_label = QLabel("")
+        self.anvisa_date_label.setObjectName("AnvisaDateLabel")
+        self.anvisa_date_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        right_col.addWidget(self.anvisa_date_label)
+
+        self.update_status_label = QLabel("")
+        self.update_status_label.setObjectName("UpdateStatusLabel")
+        self.update_status_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        right_col.addWidget(self.update_status_label)
+        layout.addLayout(right_col, stretch=1)
+
+        self.update_button = QPushButton("Atualizar")
+        self.update_button.setObjectName("UpdateButton")
+        self.update_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_button.clicked.connect(self.trigger_anvisa_update)
+        layout.addWidget(self.update_button)
+
+        return footer
+
+    def _setup_shortcuts(self) -> None:
+        self.search_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        self.search_shortcut.activated.connect(self.focus_search)
+
+    def focus_search(self) -> None:
+        """Atalho Ctrl+K: vai para a aba Busca e foca o campo de pesquisa."""
+        self.switch_page("busca")
+        self.search_input.setFocus()
+        self.search_input.selectAll()
+
+    def switch_page(self, key: str) -> None:
+        """Alterna a página ativa e destaca o botão de navegação correspondente."""
+        if key not in self._page_indices:
+            return
+        self.pages.setCurrentIndex(self._page_indices[key])
+        for nav_key, btn in self._nav_buttons.items():
+            btn.setProperty("active", nav_key == key)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+    def _on_theme_changed(self, _index: int) -> None:
+        mode = self.theme_selector.currentData()
+        if isinstance(mode, str):
+            self.apply_theme(mode)
+
+    def apply_theme(self, mode: str) -> str:
+        """Aplica tema centralizado (Claro, Escuro ou Automático) e retorna o tema efetivo."""
+        self._theme_mode = mode
+        idx = self.theme_selector.findData(mode)
+        if idx >= 0 and self.theme_selector.currentIndex() != idx:
+            self.theme_selector.blockSignals(True)
+            self.theme_selector.setCurrentIndex(idx)
+            self.theme_selector.blockSignals(False)
+
+        app = QApplication.instance()
+        qss = get_stylesheet(mode, app=app if isinstance(app, QApplication) else None)
+        self.setStyleSheet(qss)
+        return resolve_effective_theme(mode, app=app if isinstance(app, QApplication) else None)
+
+    def refresh_anvisa_date(self) -> None:
+        """Atualiza o rótulo de data no rodapé."""
+        self.anvisa_date_label.setText(get_anvisa_data_label(self.regulatorio_db_path))
+
+    def perform_search(self, query: str) -> int:
+        """Executa busca simples sob demanda (máx. 50 itens) e popula a lista."""
+        items = search_products(self.regulatorio_db_path, query, limit=MAX_SEARCH_RESULTS)
+        self.results_list.clear()
+
+        for item in items:
+            label = f"{item.nome_comercial} — {item.principio_ativo} ({item.categoria_regulatoria})"
+            row_item = QListWidgetItem(label)
+            row_item.setData(Qt.ItemDataRole.UserRole, item.produto_id)
+            self.results_list.addItem(row_item)
+
+        if len(items) == MAX_SEARCH_RESULTS:
+            self.result_counter.setText(
+                f"Exibindo {len(items)} resultados (limite de {MAX_SEARCH_RESULTS} por consulta; refine a busca)."
+            )
+        else:
+            self.result_counter.setText(f"{len(items)} resultado(s) encontrado(s).")
+
+        if items:
+            self.results_list.setCurrentRow(0)
+        else:
+            self._current_detail = None
+            self.bulario_button.setEnabled(False)
+            self.detail_title.setText("Nenhum medicamento encontrado.")
+            self.detail_body.setText("")
+
+        return len(items)
+
+    def _on_result_selected(
+        self, current: QListWidgetItem | None, _previous: QListWidgetItem | None
+    ) -> None:
+        if current is None:
+            return
+        produto_id = current.data(Qt.ItemDataRole.UserRole)
+        if isinstance(produto_id, int):
+            self.show_product_detail(produto_id)
+
+    def show_product_detail(self, produto_id: int) -> ProductDetail | None:
+        """Carrega e exibe a ficha do medicamento no painel de detalhes."""
+        detail = get_product_detail(self.regulatorio_db_path, produto_id)
+        self._current_detail = detail
+        if detail is None:
+            self.bulario_button.setEnabled(False)
+            self.detail_title.setText("Ficha não encontrada.")
+            self.detail_body.setText("")
+            return None
+
+        self.bulario_button.setEnabled(True)
+        self.detail_title.setText(detail.nome_comercial)
+
+        rel_lines = []
+        for rel in detail.relacoes:
+            if rel.direcao == "aponta_para":
+                rel_lines.append(
+                    f"<li><b>{rel.tipo}</b> → {rel.nome_relacionado} "
+                    f"(intercambialidade: {rel.intercambialidade})</li>"
+                )
+            else:
+                rel_lines.append(
+                    f"<li><b>{rel.tipo}</b> vinculado: {rel.nome_relacionado} "
+                    f"(intercambialidade: {rel.intercambialidade})</li>"
+                )
+        rel_html = f"<ul>{''.join(rel_lines)}</ul>" if rel_lines else "não encontrado"
+
+        ap_html = (
+            "<ul>" + "".join(f"<li>{ap}</li>" for ap in detail.apresentacoes) + "</ul>"
+            if detail.apresentacoes
+            else "não encontrado"
+        )
+
+        html = (
+            f"<p><b>Princípio ativo:</b> {detail.principio_ativo}</p>"
+            f"<p><b>Categoria regulatória:</b> {detail.categoria_regulatoria} &nbsp;|&nbsp; "
+            f"<b>Situação:</b> {detail.situacao}</p>"
+            f"<p><b>Fabricante:</b> {detail.fabricante} (CNPJ: {detail.cnpj})</p>"
+            f"<p><b>Registro ANVISA:</b> {detail.numero_registro} &nbsp;|&nbsp; "
+            f"<b>Processo:</b> {detail.numero_processo}</p>"
+            f"<p><b>Publicação:</b> {detail.data_publicacao} &nbsp;|&nbsp; "
+            f"<b>Vencimento (MMAAAA):</b> {detail.vencimento_mes_ano}</p>"
+            f"<p><b>Tarja (cód.):</b> {detail.tarja} &nbsp;|&nbsp; "
+            f"<b>Código ATC:</b> {detail.codigo_atc}</p>"
+            f"<p><b>Referência indicada na fonte:</b> {detail.referencia_texto}</p>"
+            f"<p><b>Apresentações:</b> {ap_html}</p>"
+            f"<p><b>Relações (referência / genérico / similar):</b> {rel_html}</p>"
+            f"<hr>"
+            f"<p><b>Fonte:</b> <a href='{detail.url_fonte}'>{detail.url_fonte}</a><br>"
+            f"<b>Data do documento:</b> {detail.data_documento} &nbsp;|&nbsp; "
+            f"<b>Coleta:</b> {detail.data_coleta}</p>"
+        )
+        self.detail_body.setText(html)
+        return detail
+
+    def open_current_in_bulario(self) -> str:
+        """Copia registro/nome para a área de transferência e abre o Bulário Eletrônico da ANVISA."""
+        if self._current_detail is None:
+            return ""
+        copied = (
+            self._current_detail.numero_registro
+            if self._current_detail.numero_registro != "não encontrado"
+            else self._current_detail.nome_comercial
+        )
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(copied)
+        url = self._current_detail.url_bulario or BULARIO_BASE_URL
+        QDesktopServices.openUrl(QUrl(url))
+        self.update_status_label.setText(f"Copiado '{copied}' para consulta no Bulário ANVISA.")
+        return copied
+
+    def trigger_anvisa_update(self) -> None:
+        """Dispara checagem/atualização da ANVISA em segundo plano sem travar a interface."""
+        if self._update_worker is not None and self._update_worker.isRunning():
+            return
+        self.update_button.setEnabled(False)
+        self.update_status_label.setText("Verificando atualização da ANVISA...")
+
+        self._update_worker = _UpdateWorker(
+            db_path=self.regulatorio_db_path,
+            cache_dir=self._cache_dir,
+            update_fn=self._update_fn,
+        )
+        self._update_worker.finished_update.connect(self._on_update_finished)
+        self._update_worker.start()
+
+    def _on_update_finished(self, result: UpdateResult) -> None:
+        self.update_button.setEnabled(True)
+        self.refresh_anvisa_date()
+        self.update_status_label.setText(result.message)
+        if result.status == "updated":
+            self.perform_search(self.search_input.text())
