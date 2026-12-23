@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -67,6 +67,7 @@ from src.db import (
     export_collection_json,
     export_own_corrections_json,
     get_anvisa_data_label,
+    get_app_icon_path,
     get_bundled_data_dir,
     get_user_nickname,
     has_active_corrections,
@@ -202,6 +203,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Farmacobusque — Enciclopédia de Medicamentos")
         self.resize(1160, 760)
+        icon_path = get_app_icon_path()
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
 
         self._update_fn = update_fn
         self._update_worker: _UpdateWorker | None = None

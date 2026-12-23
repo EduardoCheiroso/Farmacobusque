@@ -14,12 +14,12 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from PySide6.QtGui import QDesktopServices  # noqa: E402
+from PySide6.QtGui import QDesktopServices, QIcon  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from src.app.main_window import DISCLAIMER_TEXT, MainWindow  # noqa: E402
 from src.app.themes import THEME_AUTO, THEME_DARK, THEME_LIGHT  # noqa: E402
-from src.db import UpdateResult, connect, init_database  # noqa: E402
+from src.db import UpdateResult, connect, get_app_icon_path, init_database  # noqa: E402
 from src.pipeline.anvisa import ANVISA_CSV_URL, DownloadMetadata, import_anvisa_csv  # noqa: E402
 
 FIXTURE_CSV = Path(__file__).resolve().parent / "fixtures" / "anvisa_sample.csv"
@@ -213,3 +213,21 @@ def test_update_button_runs_async_without_blocking(tmp_path: Path) -> None:
     assert window.update_button.isEnabled()
     assert "atualizada" in window.update_status_label.text().lower()
     window.close()
+
+
+def test_app_icon_exists_loads_and_applied_to_window(tmp_path: Path) -> None:
+    """Valida que o ícone PNG/ICO existe, carrega como QIcon não nulo e é aplicado à janela."""
+    app = _get_app()
+    png_path = get_app_icon_path(platform_name="linux")
+    ico_path = get_app_icon_path(platform_name="win32")
+    assert png_path.exists()
+    assert ico_path.exists()
+
+    icon = QIcon(str(png_path))
+    assert not icon.isNull()
+
+    db_path = _build_fixture_db(tmp_path)
+    window = MainWindow(regulatorio_db_path=db_path)
+    assert not window.windowIcon().isNull()
+    window.close()
+    app.processEvents()

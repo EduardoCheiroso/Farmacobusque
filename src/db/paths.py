@@ -51,6 +51,25 @@ def get_bundled_data_dir() -> Path:
     return Path(__file__).resolve().parent.parent.parent / "data"
 
 
+def get_assets_dir() -> Path:
+    """Retorna a pasta assets/ compatível com código-fonte e PyInstaller (sys._MEIPASS)."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return Path(meipass) / "assets"
+    return Path(__file__).resolve().parent.parent.parent / "assets"
+
+
+def get_app_icon_path(platform_name: str | None = None) -> Path:
+    """Retorna o caminho do ícone do aplicativo (.ico no Windows se existir, .png no Linux/Qt)."""
+    icons_dir = get_assets_dir() / "icons"
+    plat = sys.platform if platform_name is None else platform_name
+    if plat.startswith("win"):
+        ico_path = icons_dir / "icone-farmaco.ico"
+        if ico_path.exists():
+            return ico_path
+    return icons_dir / "icone-farmaco.png"
+
+
 def get_user_db_paths(override_dir: Path | None = None) -> dict[str, Path]:
     """Retorna os caminhos dos três bancos de dados do usuário."""
     data_dir = get_user_data_dir(override_dir=override_dir)
