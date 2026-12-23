@@ -1,0 +1,40 @@
+# Ambientes virtuais
+.venv/
+.venv-build/
+venv/
+env/
+
+# Caches e artefatos Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Bancos de dados locais
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Documentos PDF (ex.: bulas baixadas)
+*.pdf
+*.PDF
+
+# Empacotamento / build (PyInstaller)
+build/
+dist/
+*.spec
+EnciclopediaMedicamentos-linux.tar.gz
+
+# Arquivos temporários e de IDE/SO
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
