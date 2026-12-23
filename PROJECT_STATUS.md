@@ -1,10 +1,10 @@
 # PROJECT_STATUS
 
-Etapa atual: Etapa 3 concluída (aguardando Etapa 4).
-Concluídas: Etapa 1 (fontes), Etapa 2 (estrutura/PySide6), Etapa 3 (schemas SQLite dos 5 bancos + migrações + testes).
-Pendências: Etapas 4 a 12; confirmar deep-link do Bulário e intercambialidade formal de similares.
+Etapa atual: Etapa 4 concluída (aguardando Etapa 5).
+Concluídas: Etapas 1 (fontes), 2 (estrutura/PySide6), 3 (schemas 5 DBs), 4 (importador ANVISA + carga completa).
+Pendências: Etapas 5 a 12; confirmar deep-link do Bulário e intercambialidade formal de similares.
 Observações para o próximo agente:
-- Schemas e migrações v1 em src/db/ (regulatorio.db, conteudo.db, biblioteca.db, notas.db, correcoes.db).
-- Caminhos compatíveis Windows/Linux/PyInstaller em src/db/paths.py; ensure_user_databases() chamado em src/app/main.py.
-- Todo dado externo exige fonte_id; secao_bula bloqueia 'posologia' (Regra 12).
-- Testes: '.venv/bin/python -m pytest -v' → 6 passed (inclui 20 registros fictícios + integrity/FK checks).
+- Importador ANVISA em src/pipeline/anvisa/ (independente da UI, cache em cache/anvisa/ ignorado no Git).
+- Carga completa em data/regulatorio.db: 224.505 produtos, 209.092 registros, 4.225 princípios ativos, 106.361 relações (similares=nao_confirmada), 6.152 rejeitadas (N?O DECLARADO); integrity/FK ok.
+- Fixture real offline em tests/fixtures/anvisa_sample.csv (46 linhas).
+- Testes: '.venv/bin/python -m pytest -v' → 9 passed.

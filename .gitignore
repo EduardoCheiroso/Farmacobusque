@@ -32,6 +32,7 @@ dist/
 EnciclopediaMedicamentos-linux.tar.gz
 
 # Arquivos temporários e de IDE/SO
+cache/
 *.tmp
 *.log
 .DS_Store
