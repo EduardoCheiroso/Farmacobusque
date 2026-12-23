@@ -172,6 +172,16 @@ QLabel#ResultCounter {{
     padding: 2px 4px;
 }}
 
+QLabel#SearchNotice {{
+    background-color: #FFFFFF;
+    color: #BD0000;
+    border: 1px solid #BD0000;
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+
 QFrame#FooterBar {{
     background-color: #BD0000;
     border: none;
@@ -370,6 +380,16 @@ QLabel#ResultCounter {{
     color: #FFFFFF;
     font-weight: 600;
     padding: 2px 4px;
+}}
+
+QLabel#SearchNotice {{
+    background-color: #181A24;
+    color: #FFFFFF;
+    border: 1px solid #E61F93;
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
 }}
 
 QFrame#FooterBar {{

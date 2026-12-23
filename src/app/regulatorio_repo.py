@@ -7,22 +7,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from src.db.connection import connect
-from src.pipeline.anvisa.normalize import normalize_key
-
-MAX_SEARCH_RESULTS = 50
-
-
-@dataclass(frozen=True)
-class SearchItem:
-    """Item resumido exibido na lista de resultados."""
-
-    produto_id: int
-    nome_comercial: str
-    principio_ativo: str
-    categoria_regulatoria: str
-    fabricante: str
-    situacao: str
-    numero_registro: str
+from src.db.search import (
+    MAX_SEARCH_RESULTS,
+    SearchResponse,
+    SearchResultItem as SearchItem,
+    search_regulatorio_fts,
+)
 
 
 @dataclass(frozen=True)
@@ -72,81 +62,15 @@ def _or_not_found(value: str | None) -> str:
 
 
 def search_products(db_path: Path, query: str, limit: int = MAX_SEARCH_RESULTS) -> list[SearchItem]:
-    """Busca simples com LIKE em regulatorio.db, sempre limitada a no máximo 50 itens."""
-    if not db_path.exists():
-        return []
+    """Busca em regulatorio.db via motor FTS5, sempre limitada a no máximo 50 itens."""
+    return search_regulatorio_fts(db_path=db_path, query=query, limit=limit).items
 
-    effective_limit = max(1, min(int(limit), MAX_SEARCH_RESULTS))
-    raw_query = (query or "").strip()
-    norm_query = normalize_key(raw_query)
 
-    conn = connect(db_path)
-    try:
-        if not raw_query:
-            rows = conn.execute(
-                """
-                SELECT
-                    p.id AS produto_id,
-                    p.nome_comercial,
-                    p.principio_ativo_texto,
-                    p.categoria_regulatoria,
-                    f.razao_social AS fabricante,
-                    r.situacao,
-                    r.numero_registro
-                FROM produto p
-                LEFT JOIN fabricante f ON f.id = p.fabricante_id
-                LEFT JOIN registro r ON r.produto_id = p.id
-                ORDER BY p.nome_normalizado
-                LIMIT ?;
-                """,
-                (effective_limit,),
-            ).fetchall()
-        else:
-            like_norm = f"%{norm_query}%"
-            like_raw = f"%{raw_query}%"
-            rows = conn.execute(
-                """
-                SELECT
-                    p.id AS produto_id,
-                    p.nome_comercial,
-                    p.principio_ativo_texto,
-                    p.categoria_regulatoria,
-                    f.razao_social AS fabricante,
-                    r.situacao,
-                    r.numero_registro
-                FROM produto p
-                LEFT JOIN fabricante f ON f.id = p.fabricante_id
-                LEFT JOIN registro r ON r.produto_id = p.id
-                WHERE p.nome_normalizado LIKE ?
-                   OR lower(COALESCE(p.principio_ativo_texto, '')) LIKE ?
-                   OR COALESCE(r.numero_registro, '') LIKE ?
-                ORDER BY
-                    CASE WHEN p.nome_normalizado = ? THEN 0
-                         WHEN p.nome_normalizado LIKE ? THEN 1
-                         ELSE 2 END,
-                    CASE WHEN lower(COALESCE(r.situacao, '')) = 'ativo' THEN 0 ELSE 1 END,
-                    p.nome_normalizado
-                LIMIT ?;
-                """,
-                (like_norm, like_raw.lower(), like_raw, norm_query, f"{norm_query}%", effective_limit),
-            ).fetchall()
-    except sqlite3.Error:
-        return []
-    finally:
-        conn.close()
-
-    return [
-        SearchItem(
-            produto_id=int(r["produto_id"]),
-            nome_comercial=_or_not_found(r["nome_comercial"]),
-            principio_ativo=_or_not_found(r["principio_ativo_texto"]),
-            categoria_regulatoria=_or_not_found(r["categoria_regulatoria"]),
-            fabricante=_or_not_found(r["fabricante"]),
-            situacao=_or_not_found(r["situacao"]),
-            numero_registro=_or_not_found(r["numero_registro"]),
-        )
-        for r in rows
-    ]
+def search_products_response(
+    db_path: Path, query: str, limit: int = MAX_SEARCH_RESULTS
+) -> SearchResponse:
+    """Executa busca FTS5 retornando itens, aviso de ambiguidade e metadados fuzzy."""
+    return search_regulatorio_fts(db_path=db_path, query=query, limit=limit)
 
 
 def get_product_detail(db_path: Path, produto_id: int) -> ProductDetail | None:

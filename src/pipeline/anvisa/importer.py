@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.db.connection import connect
+from src.db.fts import rebuild_fts_index
 from src.db.migrations import init_database
 from src.pipeline.anvisa.download import (
     ANVISA_CSV_URL,
@@ -459,6 +460,9 @@ def import_anvisa_csv(
                     produto_catalog=produto_catalog,
                     pending_relations=pending_relations,
                 )
+
+                # Reconstrói índice FTS5 automaticamente após importação
+                rebuild_fts_index(conn)
 
                 counts = {
                     table: conn.execute(f"SELECT COUNT(*) FROM {table};").fetchone()[0]

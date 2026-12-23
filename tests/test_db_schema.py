@@ -88,7 +88,7 @@ def test_twenty_fictitious_records_integrity_and_foreign_keys(tmp_path: Path) ->
 
     reg_path = core_dir / "regulatorio.db"
     cont_path = core_dir / "conteudo.db"
-    assert init_database(reg_path, "regulatorio") == 1
+    assert init_database(reg_path, "regulatorio") == 2
     assert init_database(cont_path, "conteudo") == 1
     user_paths = ensure_user_databases(override_dir=user_dir)
 

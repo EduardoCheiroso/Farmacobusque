@@ -29,7 +29,7 @@ from src.app.regulatorio_repo import (
     MAX_SEARCH_RESULTS,
     ProductDetail,
     get_product_detail,
-    search_products,
+    search_products_response,
 )
 from src.app.themes import (
     THEME_AUTO,
@@ -228,6 +228,12 @@ class MainWindow(QMainWindow):
         self.result_counter.setObjectName("ResultCounter")
         layout.addWidget(self.result_counter)
 
+        self.search_notice_label = QLabel("")
+        self.search_notice_label.setObjectName("SearchNotice")
+        self.search_notice_label.setWordWrap(True)
+        self.search_notice_label.setVisible(False)
+        layout.addWidget(self.search_notice_label)
+
         # Splitter: lista de resultados + painel da ficha
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
@@ -406,8 +412,11 @@ class MainWindow(QMainWindow):
         self.anvisa_date_label.setText(get_anvisa_data_label(self.regulatorio_db_path))
 
     def perform_search(self, query: str) -> int:
-        """Executa busca simples sob demanda (máx. 50 itens) e popula a lista."""
-        items = search_products(self.regulatorio_db_path, query, limit=MAX_SEARCH_RESULTS)
+        """Executa busca FTS5 sob demanda (máx. 50 itens) e popula a lista."""
+        response = search_products_response(
+            self.regulatorio_db_path, query, limit=MAX_SEARCH_RESULTS
+        )
+        items = response.items
         self.results_list.clear()
 
         for item in items:
@@ -422,6 +431,21 @@ class MainWindow(QMainWindow):
             )
         else:
             self.result_counter.setText(f"{len(items)} resultado(s) encontrado(s).")
+
+        notices: list[str] = []
+        if response.used_fuzzy and response.corrected_suggestion:
+            notices.append(
+                f"Busca aproximada para '{query.strip()}' (ex.: {response.corrected_suggestion})."
+            )
+        if response.ambiguous and response.ambiguity_notice:
+            notices.append(response.ambiguity_notice)
+
+        if notices:
+            self.search_notice_label.setText(" ".join(notices))
+            self.search_notice_label.setVisible(True)
+        else:
+            self.search_notice_label.setText("")
+            self.search_notice_label.setVisible(False)
 
         if items:
             self.results_list.setCurrentRow(0)

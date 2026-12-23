@@ -1,10 +1,10 @@
 # PROJECT_STATUS
 
-Etapa atual: Etapa 6 concluída (aguardando Etapa 7).
-Concluídas: Etapas 1 (fontes), 2 (estrutura), 3 (schemas 5 DBs), 4 (importador ANVISA), 5 (atualização), 6 (interface básica).
-Pendências: Etapas 7 a 12; confirmar deep-link do Bulário e intercambialidade formal de similares.
+Etapa atual: Etapa 7 concluída (aguardando Etapa 8).
+Concluídas: Etapas 1–7 (fontes, estrutura, schemas 5 DBs, importador, atualização, UI básica, busca FTS5).
+Pendências: Etapas 8 a 12; confirmar deep-link do Bulário e intercambialidade formal de similares.
 Observações para o próximo agente:
-- Temas centralizados em src/app/themes.py (Claro, Escuro, Automático); consulta LIKE (máx. 50) em src/app/regulatorio_repo.py.
-- Janela em src/app/main_window.py com Ctrl+K, ficha com selo 'Registro ANVISA', botão Bulário, rodapé fixo com aviso legal, data ANVISA e botão Atualizar assíncrono.
-- RAM ao abrir com regulatorio.db completo (224.505 produtos): VmRSS 78,0 MiB.
-- Testes: '.venv/bin/python -m pytest -v' → 16 passed (100% offline).
+- regulatorio.db agora está na migração v2 (tabela virtual produto_fts com unicode61 remove_diacritics 2).
+- Motor FTS5 em src/db/search.py (ranking exato > prefixo > parcial > bm25, detecção de ambiguidade, fallback fuzzy leve) integrado na MainWindow, importador e atualizador.
+- Benchmark real em 224.505 produtos: sertralina 17,5 ms, cloridrato de sertralina 69,4 ms, Zoloft 3,9 ms, captopril 20,7 ms, zolof 3,4 ms (< 200 ms).
+- Testes: '.venv/bin/python -m pytest -v' → 20 passed (100% offline).

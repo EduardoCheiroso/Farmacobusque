@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.db.connection import connect
+from src.db.fts import ensure_fts_populated
 from src.db.paths import get_user_db_paths
 
 Migration = tuple[int, str, str]
@@ -307,8 +308,23 @@ CREATE INDEX IF NOT EXISTS idx_correcao_ref ON correcao(tipo_registro, registro_
 CREATE INDEX IF NOT EXISTS idx_correcao_origem_status ON correcao(origem, status);
 """
 
+REGULATORIO_V2 = """
+CREATE VIRTUAL TABLE IF NOT EXISTS produto_fts USING fts5(
+    produto_id UNINDEXED,
+    nome_comercial,
+    principio_ativo,
+    sinonimos,
+    fabricante,
+    numero_registro,
+    tokenize='unicode61 remove_diacritics 2'
+);
+"""
+
 MIGRATIONS: dict[str, list[Migration]] = {
-    "regulatorio": [(1, "Schema inicial regulatorio.db", REGULATORIO_V1)],
+    "regulatorio": [
+        (1, "Schema inicial regulatorio.db", REGULATORIO_V1),
+        (2, "Indice FTS5 produto_fts em regulatorio.db", REGULATORIO_V2),
+    ],
     "conteudo": [(1, "Schema inicial conteudo.db", CONTEUDO_V1)],
     "biblioteca": [(1, "Schema inicial biblioteca.db", BIBLIOTECA_V1)],
     "notas": [(1, "Schema inicial notas.db", NOTAS_V1)],
@@ -351,6 +367,8 @@ def migrate_connection(conn: sqlite3.Connection, db_kind: str) -> int:
         with conn:
             conn.executescript(sql)
             conn.execute("PRAGMA foreign_keys = ON;")
+            if db_kind == "regulatorio" and version == 2:
+                ensure_fts_populated(conn)
             conn.execute(
                 "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?, ?, ?);",
                 (version, description, now_iso),

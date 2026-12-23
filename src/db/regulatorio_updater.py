@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 from src.db.connection import check_foreign_keys, check_integrity, connect
+from src.db.fts import rebuild_fts_index
 from src.db.migrations import init_database
 from src.db.paths import get_bundled_data_dir, get_user_data_dir
 from src.pipeline.anvisa.download import ANVISA_CSV_URL, BULARIO_BASE_URL
@@ -672,6 +673,10 @@ def apply_anvisa_csv_update(
             # Atualiza relações para produtos novos/alterados
             if touched_for_relations:
                 _resolve_incremental_relations(conn, fonte_id, touched_for_relations)
+
+            # Atualiza índice FTS5 se houve qualquer alteração
+            if inserted or updated or deactivated:
+                rebuild_fts_index(conn)
 
             obs = (
                 f"Diff aplicado: inseridos={inserted}, atualizados={updated}, "
