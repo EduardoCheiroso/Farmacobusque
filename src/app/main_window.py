@@ -26,7 +26,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.app.conteudo_repo import get_articles_for_product, get_bula_sections
+from src.app.conteudo_repo import (
+    ConditionDetailView,
+    get_articles_for_product,
+    get_bula_sections,
+    get_condition_detail,
+    search_conditions,
+)
 from src.app.regulatorio_repo import (
     MAX_SEARCH_RESULTS,
     ProductDetail,
@@ -56,6 +62,11 @@ DISCLAIMER_TEXT = (
     "Este programa não substitui profissional de saúde."
 )
 LITERATURE_NOTICE = "A existência de estudo não significa indicação aprovada."
+CONDITION_PRECISION_NOTICE = (
+    "Aviso de precisão limitada: as associações por condição são extraídas automaticamente "
+    "de trechos de bulas e títulos da literatura. Não classificam uso off-label nem substituem "
+    "avaliação clínica. Confira sempre a fonte original."
+)
 
 
 class _UpdateWorker(QThread):
@@ -432,25 +443,35 @@ class MainWindow(QMainWindow):
         self.anvisa_date_label.setText(get_anvisa_data_label(self.regulatorio_db_path))
 
     def perform_search(self, query: str) -> int:
-        """Executa busca FTS5 sob demanda (máx. 50 itens) e popula a lista."""
+        """Executa busca FTS5 de medicamentos + condições sob demanda (máx. 50 itens)."""
+        cond_items = (
+            search_conditions(self.conteudo_db_path, query, limit=10) if query.strip() else []
+        )
+        remaining = max(1, MAX_SEARCH_RESULTS - len(cond_items))
         response = search_products_response(
-            self.regulatorio_db_path, query, limit=MAX_SEARCH_RESULTS
+            self.regulatorio_db_path, query, limit=remaining
         )
         items = response.items
         self.results_list.clear()
 
+        for cond in cond_items:
+            row_item = QListWidgetItem(f"[Condição] {cond.nome}")
+            row_item.setData(Qt.ItemDataRole.UserRole, ("condicao", cond.condicao_id))
+            self.results_list.addItem(row_item)
+
         for item in items:
             label = f"{item.nome_comercial} — {item.principio_ativo} ({item.categoria_regulatoria})"
             row_item = QListWidgetItem(label)
-            row_item.setData(Qt.ItemDataRole.UserRole, item.produto_id)
+            row_item.setData(Qt.ItemDataRole.UserRole, ("produto", item.produto_id))
             self.results_list.addItem(row_item)
 
-        if len(items) == MAX_SEARCH_RESULTS:
+        total_shown = len(cond_items) + len(items)
+        if total_shown == MAX_SEARCH_RESULTS:
             self.result_counter.setText(
-                f"Exibindo {len(items)} resultados (limite de {MAX_SEARCH_RESULTS} por consulta; refine a busca)."
+                f"Exibindo {total_shown} resultados (limite de {MAX_SEARCH_RESULTS} por consulta; refine a busca)."
             )
         else:
-            self.result_counter.setText(f"{len(items)} resultado(s) encontrado(s).")
+            self.result_counter.setText(f"{total_shown} resultado(s) encontrado(s).")
 
         notices: list[str] = []
         if response.used_fuzzy and response.corrected_suggestion:
@@ -467,27 +488,99 @@ class MainWindow(QMainWindow):
             self.search_notice_label.setText("")
             self.search_notice_label.setVisible(False)
 
-        if items:
+        if total_shown > 0:
             self.results_list.setCurrentRow(0)
         else:
             self._current_detail = None
             self.bulario_button.setEnabled(False)
-            self.detail_title.setText("Nenhum medicamento encontrado.")
+            self.bula_badge.setVisible(False)
+            self.literature_badge.setVisible(False)
+            self.detail_title.setText("Nenhum resultado encontrado.")
             self.detail_body.setText("")
 
-        return len(items)
+        return total_shown
 
     def _on_result_selected(
         self, current: QListWidgetItem | None, _previous: QListWidgetItem | None
     ) -> None:
         if current is None:
             return
-        produto_id = current.data(Qt.ItemDataRole.UserRole)
-        if isinstance(produto_id, int):
-            self.show_product_detail(produto_id)
+        payload = current.data(Qt.ItemDataRole.UserRole)
+        if isinstance(payload, tuple) and len(payload) == 2:
+            kind, item_id = payload
+            if kind == "condicao":
+                self.show_condition_detail(int(item_id))
+            elif kind == "produto":
+                self.show_product_detail(int(item_id))
+        elif isinstance(payload, int):
+            self.show_product_detail(payload)
+
+    def show_condition_detail(self, condicao_id: int) -> ConditionDetailView | None:
+        """Exibe os princípios ativos associados à condição separados em bula vs. literatura."""
+        self._current_detail = None
+        self.bulario_button.setEnabled(False)
+        detail = get_condition_detail(
+            self.conteudo_db_path, self.regulatorio_db_path, condicao_id
+        )
+        if detail is None:
+            self.source_badge.setText("Condição clínica")
+            self.bula_badge.setVisible(False)
+            self.literature_badge.setVisible(False)
+            self.detail_title.setText("Condição não encontrada.")
+            self.detail_body.setText("")
+            return None
+
+        self.source_badge.setText("Pesquisa por condição")
+        self.bula_badge.setText("Indicação em bula")
+        self.bula_badge.setVisible(bool(detail.indicacoes_bula))
+        self.literature_badge.setText("Estudado na literatura")
+        self.literature_badge.setVisible(bool(detail.estudados_literatura))
+        self.detail_title.setText(detail.nome)
+
+        if detail.indicacoes_bula:
+            bula_items = "".join(
+                f"<li><b>{html_lib.escape(a.nome_principio_ou_produto)}</b> "
+                f"(<i>Indicação em bula</i>)<br>"
+                f"<small>{html_lib.escape(a.trecho_referencia)}<br>"
+                f"Fonte ({html_lib.escape(a.data_fonte)}): "
+                f"<a href='{html_lib.escape(a.url_fonte)}'>{html_lib.escape(a.url_fonte)}</a></small></li>"
+                for a in detail.indicacoes_bula
+            )
+            bula_section = f"<ul>{bula_items}</ul>"
+        else:
+            bula_section = "<p>Nenhuma indicação em bula registrada para esta condição.</p>"
+
+        if detail.estudados_literatura:
+            lit_items = "".join(
+                f"<li><b>{html_lib.escape(a.nome_principio_ou_produto)}</b> "
+                f"(<i>Estudado na literatura</i>)<br>"
+                f"<small>{html_lib.escape(a.trecho_referencia)}<br>"
+                f"Fonte ({html_lib.escape(a.data_fonte)}): "
+                f"<a href='{html_lib.escape(a.url_fonte)}'>{html_lib.escape(a.url_fonte)}</a></small></li>"
+                for a in detail.estudados_literatura
+            )
+            lit_section = f"<ul>{lit_items}</ul>"
+        else:
+            lit_section = "<p>Nenhum artigo da literatura vinculado a esta condição.</p>"
+
+        html = (
+            f"<p><b>{html_lib.escape(CONDITION_PRECISION_NOTICE)}</b></p>"
+            f"<hr>"
+            f"<h3>Indicação em bula</h3>"
+            f"{bula_section}"
+            f"<hr>"
+            f"<h3>Estudado na literatura</h3>"
+            f"<p><i>{html_lib.escape(LITERATURE_NOTICE)}</i></p>"
+            f"{lit_section}"
+        )
+        self.detail_body.setText(html)
+        return detail
 
     def show_product_detail(self, produto_id: int) -> ProductDetail | None:
         """Carrega e exibe a ficha do medicamento no painel de detalhes."""
+        self.source_badge.setText("Registro ANVISA")
+        self.bula_badge.setText("Extraído automaticamente da bula")
+        self.literature_badge.setText("Estudado na literatura")
         detail = get_product_detail(self.regulatorio_db_path, produto_id)
         self._current_detail = detail
         if detail is None:
