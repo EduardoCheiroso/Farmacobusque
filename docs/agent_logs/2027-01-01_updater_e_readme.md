@@ -4,7 +4,7 @@
 - **Escopo:** Versionamento centralizado, verificador manual de atualizações via GitHub Releases (100% stdlib + PySide6), integração na aba Configurações da `MainWindow`, reescrita completa do `README.md`, testes offline e reconstrução dos pacotes em `RELEASE/`.
 
 ## 1. Implementação
-- **`src/app/version.py`:** centraliza `APP_NAME`, `APP_VERSION = "1.0.0"`, `GITHUB_REPO = "EduardoCheiroso/Farmacobusque"`, `GITHUB_REPO_URL` e `GITHUB_RELEASES_API_URL`.
+- **`src/app/version.py`:** centraliza `APP_NAME`, `APP_VERSION = "1.0.0"`, `GITHUB_REPO = "EduardoSilvaMM/Farmacobusque"`, `GITHUB_REPO_URL` e `GITHUB_RELEASES_API_URL`.
 - **`src/app/updater.py`:** implementa `parse_version`, `compare_versions`, `is_newer_version`, `truncate_release_notes` e `check_for_app_update` usando apenas `urllib.request` com `User-Agent` próprio e timeout de 8s. Retorna `AppUpdateResult` estruturado (`update_available`, `up_to_date` ou `error` com mensagem amigável offline). Nunca roda automaticamente.
 - **`src/app/main_window.py`:**
   - Exibe versão atual (`v1.0.0`) nas abas **Configurações** e **Ajuda**.

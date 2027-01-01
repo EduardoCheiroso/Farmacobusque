@@ -30,7 +30,7 @@ Enciclopédia desktop 100% offline-first de medicamentos registrados no Brasil, 
 
 ## Como Baixar e Executar
 
-Os pacotes prontos para uso estão disponíveis na página oficial de [GitHub Releases](https://github.com/EduardoCheiroso/Farmacobusque/releases).
+Os pacotes prontos para uso estão disponíveis na página oficial de [GitHub Releases](https://github.com/EduardoSilvaMM/Farmacobusque/releases).
 
 ### Linux — AppImage (recomendado)
 
@@ -72,14 +72,14 @@ Requisitos: **Python 3.11+** (Linux ou Windows).
 ### Linux
 
 ```bash
-git clone https://github.com/EduardoCheiroso/Farmacobusque.git
+git clone https://github.com/EduardoSilvaMM/Farmacobusque.git
 cd Farmacobusque
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-> Os bancos `data/regulatorio.db` e `data/conteudo.db` não são versionados no Git devido ao tamanho. Você pode obtê-los de um pacote da página de [Releases](https://github.com/EduardoCheiroso/Farmacobusque/releases) (copiando a pasta `data/` para a raiz do projeto) ou gerá-los pelos pipelines offline em `src/pipeline/`.
+> Os bancos `data/regulatorio.db` e `data/conteudo.db` não são versionados no Git devido ao tamanho. Você pode obtê-los de um pacote da página de [Releases](https://github.com/EduardoSilvaMM/Farmacobusque/releases) (copiando a pasta `data/` para a raiz do projeto) ou gerá-los pelos pipelines offline em `src/pipeline/`.
 
 Para iniciar o aplicativo:
 
@@ -90,7 +90,7 @@ python -m src.app.main
 ### Windows (PowerShell / CMD)
 
 ```bat
-git clone https://github.com/EduardoCheiroso/Farmacobusque.git
+git clone https://github.com/EduardoSilvaMM/Farmacobusque.git
 cd Farmacobusque
 python -m venv .venv
 .venv\Scripts\activate

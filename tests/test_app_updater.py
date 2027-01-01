@@ -78,10 +78,10 @@ def _build_fixture_db(tmp_path: Path) -> Path:
 
 def test_version_constants() -> None:
     assert APP_VERSION == "1.0.0"
-    assert GITHUB_REPO == "EduardoCheiroso/Farmacobusque"
-    assert GITHUB_REPO_URL == "https://github.com/EduardoCheiroso/Farmacobusque"
+    assert GITHUB_REPO == "EduardoSilvaMM/Farmacobusque"
+    assert GITHUB_REPO_URL == "https://github.com/EduardoSilvaMM/Farmacobusque"
     assert GITHUB_RELEASES_API_URL == (
-        "https://api.github.com/repos/EduardoCheiroso/Farmacobusque/releases/latest"
+        "https://api.github.com/repos/EduardoSilvaMM/Farmacobusque/releases/latest"
     )
 
 
@@ -124,7 +124,7 @@ def test_check_for_app_update_available_and_truncates_notes() -> None:
             "tag_name": "v1.1.0",
             "name": "Farmacobusque v1.1.0",
             "body": long_body,
-            "html_url": "https://github.com/EduardoCheiroso/Farmacobusque/releases/tag/v1.1.0",
+            "html_url": "https://github.com/EduardoSilvaMM/Farmacobusque/releases/tag/v1.1.0",
         }
         return _FakeResponse(json.dumps(data).encode("utf-8"))
 
@@ -136,7 +136,7 @@ def test_check_for_app_update_available_and_truncates_notes() -> None:
     assert res.status == "update_available"
     assert res.current_version == "1.0.0"
     assert res.latest_version == "1.1.0"
-    assert res.html_url == "https://github.com/EduardoCheiroso/Farmacobusque/releases/tag/v1.1.0"
+    assert res.html_url == "https://github.com/EduardoSilvaMM/Farmacobusque/releases/tag/v1.1.0"
     assert len(res.release_notes) <= MAX_RELEASE_NOTES_CHARS
     assert res.release_notes.endswith("...")
     assert truncate_release_notes("curto") == "curto"
@@ -148,7 +148,7 @@ def test_check_for_app_update_up_to_date() -> None:
             "tag_name": "v1.0.0",
             "name": "Farmacobusque v1.0.0",
             "body": "Lançamento inicial",
-            "html_url": "https://github.com/EduardoCheiroso/Farmacobusque/releases/tag/v1.0.0",
+            "html_url": "https://github.com/EduardoSilvaMM/Farmacobusque/releases/tag/v1.0.0",
         }
         return _FakeResponse(json.dumps(data).encode("utf-8"))
 
@@ -205,7 +205,7 @@ def test_mainwindow_manual_app_update_button_and_dialog(
             latest_version="1.1.0",
             release_name="v1.1.0",
             release_notes="- Melhorias de interface\n- Correções menores",
-            html_url="https://github.com/EduardoCheiroso/Farmacobusque/releases/tag/v1.1.0",
+            html_url="https://github.com/EduardoSilvaMM/Farmacobusque/releases/tag/v1.1.0",
             message="Nova versão disponível: v1.1.0 (atual: v1.0.0).",
         )
 
@@ -243,7 +243,7 @@ def test_mainwindow_manual_app_update_button_and_dialog(
     window._app_update_dialog.download_button.click()
     app.processEvents()
     assert opened_urls == [
-        "https://github.com/EduardoCheiroso/Farmacobusque/releases/tag/v1.1.0"
+        "https://github.com/EduardoSilvaMM/Farmacobusque/releases/tag/v1.1.0"
     ]
 
     window.close()
