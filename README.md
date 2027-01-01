@@ -1,6 +1,6 @@
 # Farmacobusque
 
-Enciclopédia desktop **100% offline-first** de medicamentos registrados no Brasil, com foco em privacidade, transparência de fontes e consulta rápida. Reúne dados regulatórios públicos da ANVISA, ficha clínica estruturada, busca por condições clínicas, referências bibliográficas científicas e biblioteca pessoal local (favoritos, coleções, notas e correções) — sem contas, cadastro, login, rastreamento ou telemetria.
+Enciclopédia desktop 100% offline-first de medicamentos registrados no Brasil, com foco em privacidade, transparência de fontes e consulta rápida. Reúne dados regulatórios públicos da ANVISA, ficha clínica estruturada, busca por condições clínicas, referências bibliográficas científicas e biblioteca pessoal local (favoritos, coleções, notas e correções) — sem contas, cadastro, login, rastreamento ou telemetria. **O aplicativo é apenas uma ferramenta para simplificar a busca e a organização desses dados; recomenda-se sempre consultar a bula oficial (e um profissional de saúde) em vez de confiar cegamente nas informações exibidas aqui.**
 
 ---
 
