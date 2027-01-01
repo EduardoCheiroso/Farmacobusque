@@ -8,7 +8,11 @@ Enciclopédia desktop **100% offline-first** de medicamentos registrados no Bras
 
 - **Sem posologia:** o Farmacobusque **não** exibe, sugere nem calcula doses, posologias ou esquemas terapêuticos.
 - **Uso informativo e acadêmico:** o conteúdo tem finalidade exclusivamente de consulta e estudo e **não substitui** avaliação médica, orientação farmacêutica nem a bula oficial vigente do medicamento.
-- **Transparência de dados e ausência de IA no produto:** o aplicativo **não** utiliza IA generativa em tempo de execução. Todos os dados exibidos possuem fonte, URL e data de coleta registradas; informações ausentes são exibidas explicitamente como não encontradas.
+  
+## Transparência: Desenvolvimento e Origem dos Dados
+
+- **Código do aplicativo:** O código-fonte do Farmacobusque foi escrito com auxílio de ferramentas de **Inteligência Artificial**, sob **direção criativa, técnica, clínica e decisória humana** — todas as decisões de arquitetura, escopo, regras de segurança e design foram definidas pelo criador.
+- **Base de dados (zero conteúdo gerado por IA):** Os dados de medicamentos, registros regulatórios e referências científicas **não são gerados nem inventados por IA**. Toda a base é extraída e organizada diretamente de **fontes públicas e oficiais** (Dados Abertos da ANVISA, Bulário Eletrônico da ANVISA, NCBI/PubMed e SciELO), preservando a rastreabilidade de origem.
 
 ---
 
