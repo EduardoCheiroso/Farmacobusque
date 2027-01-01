@@ -36,7 +36,7 @@ Aviso aos colegas: como o .exe não é assinado, o Windows pode mostrar "O Windo
 O programa não tem conta, login nem senha. Na primeira abertura ele cria sozinho os arquivos `biblioteca.db`, `notas.db` e `correcoes.db` e já funciona. Para backup: Configurações, "Fazer backup" (ou copie os arquivos `.db` da pasta `%APPDATA%\EnciclopediaMedicamentos`). Para voltar: "Restaurar backup".
 
 ## 7. Gerar a versão para Linux
-No Linux (o seu antiX serve), na pasta do projeto, depois de instalar as bibliotecas do Qt (`sudo apt install libxcb-cursor0 libegl1 libgl1 libxkbcommon-x11-0`): `./build_linux.sh`. Saem `dist/EnciclopediaMedicamentos` e `EnciclopediaMedicamentos-linux.tar.gz`.
+No Linux (Debian/Ubuntu ou derivados), na pasta do projeto, depois de instalar as bibliotecas do Qt (`sudo apt install libxcb-cursor0 libegl1 libgl1 libxkbcommon-x11-0`): `./build_linux.sh`. Saem `dist/EnciclopediaMedicamentos` e `EnciclopediaMedicamentos-linux.tar.gz`.
 
 Quem usa Linux extrai o .tar.gz, abre a pasta e executa `EnciclopediaMedicamentos`. Pode precisar de `sudo apt install libxcb-cursor0`.
 

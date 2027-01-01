@@ -56,6 +56,8 @@ from src.app.themes import (
     get_stylesheet,
     resolve_effective_theme,
 )
+from src.app.updater import AppUpdateResult, check_for_app_update
+from src.app.version import APP_NAME, APP_VERSION, GITHUB_REPO_URL
 from src.db import (
     USER_DB_FILENAMES,
     PackageValidationError,
@@ -147,6 +149,84 @@ class _UpdateWorker(QThread):
         self.finished_update.emit(result)
 
 
+class _AppUpdateWorker(QThread):
+    """Verifica novas versões do aplicativo no GitHub Releases em thread separada."""
+
+    finished_check = Signal(object)
+
+    def __init__(
+        self,
+        check_fn: Callable[..., AppUpdateResult] = check_for_app_update,
+        current_version: str = APP_VERSION,
+    ) -> None:
+        super().__init__()
+        self._check_fn = check_fn
+        self._current_version = current_version
+
+    def run(self) -> None:
+        result = self._check_fn(current_version=self._current_version)
+        self.finished_check.emit(result)
+
+
+class _AppUpdateDialog(QDialog):
+    """Diálogo limpo exibindo nova versão disponível no GitHub Releases."""
+
+    def __init__(self, result: AppUpdateResult, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._result = result
+        self.setWindowTitle(f"Atualização disponível — {APP_NAME}")
+        self.resize(540, 380)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+
+        header = QLabel(
+            f"<b>Nova versão do {html_lib.escape(APP_NAME)} disponível!</b><br>"
+            f"Versão atual: <b>v{html_lib.escape(result.current_version)}</b> &nbsp;→&nbsp; "
+            f"Nova versão: <b>v{html_lib.escape(result.latest_version or '')}</b>"
+        )
+        header.setWordWrap(True)
+        layout.addWidget(header)
+
+        notes_label = QLabel("<b>Resumo das novidades:</b>")
+        layout.addWidget(notes_label)
+
+        self.notes_view = QTextEdit()
+        self.notes_view.setReadOnly(True)
+        self.notes_view.setPlainText(
+            result.release_notes or "Consulte as notas completas da versão na página do GitHub."
+        )
+        layout.addWidget(self.notes_view, stretch=1)
+
+        preserve_notice = QLabel(
+            "Seus dados pessoais (<b>biblioteca.db</b>, <b>notas.db</b> e <b>correcoes.db</b>) "
+            "ficam em uma pasta separada e são preservados ao atualizar o programa."
+        )
+        preserve_notice.setWordWrap(True)
+        layout.addWidget(preserve_notice)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+
+        self.download_button = QPushButton("Baixar no GitHub")
+        self.download_button.setProperty("accent", True)
+        self.download_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.download_button.clicked.connect(self._open_release_url)
+        btn_row.addWidget(self.download_button)
+
+        self.close_button = QPushButton("Fechar")
+        self.close_button.setProperty("pill", True)
+        self.close_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_button.clicked.connect(self.accept)
+        btn_row.addWidget(self.close_button)
+        layout.addLayout(btn_row)
+
+    def _open_release_url(self) -> None:
+        target = self._result.html_url or f"{GITHUB_REPO_URL}/releases"
+        QDesktopServices.openUrl(QUrl(target))
+        self.accept()
+
+
 class _CorrectionsImportDialog(QDialog):
     """Diálogo de revisão para aceitar tudo, escolher uma a uma ou ignorar correções JSON."""
 
@@ -212,6 +292,7 @@ class MainWindow(QMainWindow):
         user_data_dir: Path | None = None,
         initial_theme: str = THEME_AUTO,
         update_fn: Callable[..., UpdateResult] = update_regulatorio_from_remote,
+        app_update_fn: Callable[..., AppUpdateResult] = check_for_app_update,
     ) -> None:
         super().__init__()
         self.setWindowTitle("Farmacobusque — Enciclopédia de Medicamentos")
@@ -222,6 +303,9 @@ class MainWindow(QMainWindow):
 
         self._update_fn = update_fn
         self._update_worker: _UpdateWorker | None = None
+        self._app_update_fn = app_update_fn
+        self._app_update_worker: _AppUpdateWorker | None = None
+        self._app_update_dialog: _AppUpdateDialog | None = None
         self._current_detail: ProductDetail | None = None
         self._theme_mode = initial_theme
         self.conteudo_db_path = (
@@ -276,11 +360,13 @@ class MainWindow(QMainWindow):
         self._page_indices["ajuda"] = self.pages.addWidget(
             self._build_placeholder_page(
                 "Ajuda",
+                f"Versão instalada: {APP_NAME} v{APP_VERSION}\n\n"
                 "• Use Ctrl+K a qualquer momento para focar a barra de busca.\n"
                 "• Pesquise por nome comercial, princípio ativo, registro ANVISA ou condição clínica.\n"
                 "• Clique em 'Busca' no menu superior para voltar à tela inicial limpa.\n"
                 "• Use 'Abrir no Bulário ANVISA' na ficha para abrir a consulta e copiar o nome automaticamente.\n"
                 "• Suas notas, favoritos, coleções e correções ficam salvas localmente na pasta de dados do usuário.\n"
+                "• Para verificar novas versões do programa, acesse Configurações → Verificar atualizações do aplicativo.\n"
                 "• Este programa não mostra posologia e não substitui profissional de saúde.",
             )
         )
@@ -780,6 +866,32 @@ class MainWindow(QMainWindow):
         self.settings_status_label = QLabel("")
         self.settings_status_label.setWordWrap(True)
         card_layout.addWidget(self.settings_status_label)
+
+        card_layout.addWidget(
+            QLabel(f"<b>Atualizações do aplicativo (versão atual: v{APP_VERSION}):</b>")
+        )
+        app_update_hint = QLabel(
+            "Verifica manualmente no GitHub se há uma nova versão do programa. "
+            "Este botão é independente do botão 'Atualizar' do rodapé, que atualiza apenas a base de medicamentos da ANVISA."
+        )
+        app_update_hint.setWordWrap(True)
+        card_layout.addWidget(app_update_hint)
+
+        app_update_row = QHBoxLayout()
+        self.check_app_update_button = QPushButton("Verificar atualizações do aplicativo")
+        self.check_app_update_button.setProperty("pill", True)
+        self.check_app_update_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.check_app_update_button.clicked.connect(self.trigger_app_update_check)
+        app_update_row.addWidget(self.check_app_update_button)
+
+        self.app_version_label = QLabel(f"Versão instalada: v{APP_VERSION}")
+        app_update_row.addWidget(self.app_version_label)
+        app_update_row.addStretch(1)
+        card_layout.addLayout(app_update_row)
+
+        self.app_update_status_label = QLabel("")
+        self.app_update_status_label.setWordWrap(True)
+        card_layout.addWidget(self.app_update_status_label)
         card_layout.addStretch(1)
 
         layout.addWidget(card)
@@ -1622,3 +1734,26 @@ class MainWindow(QMainWindow):
         self.update_status_label.setText(result.message)
         if result.status == "updated" and self.search_input.text().strip():
             self.perform_search(self.search_input.text())
+
+    def trigger_app_update_check(self) -> None:
+        """Verifica manualmente novas versões do aplicativo no GitHub em segundo plano."""
+        if self._app_update_worker is not None and self._app_update_worker.isRunning():
+            return
+        self.check_app_update_button.setEnabled(False)
+        self.app_update_status_label.setText("Verificando atualizações do aplicativo...")
+
+        self._app_update_worker = _AppUpdateWorker(
+            check_fn=self._app_update_fn,
+            current_version=APP_VERSION,
+        )
+        self._app_update_worker.finished_check.connect(self._on_app_update_finished)
+        self._app_update_worker.start()
+
+    def _on_app_update_finished(self, result: AppUpdateResult) -> None:
+        self.check_app_update_button.setEnabled(True)
+        self.app_update_status_label.setText(result.message)
+        if result.status == "update_available":
+            dlg = _AppUpdateDialog(result, self)
+            dlg.setModal(True)
+            self._app_update_dialog = dlg
+            dlg.show()

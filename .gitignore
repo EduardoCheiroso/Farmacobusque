@@ -1,8 +1,13 @@
-# Ambientes virtuais
+# Ambientes virtuais e build Wine
 .venv/
 .venv-build/
+.wine-build/
 venv/
 env/
+
+# Variáveis de ambiente e segredos locais
+.env
+.env.*
 
 # Caches e artefatos Python
 __pycache__/
@@ -25,11 +30,15 @@ __pycache__/
 *.pdf
 *.PDF
 
-# Empacotamento / build (PyInstaller)
+# Empacotamento / build (PyInstaller / Releases)
 build/
 dist/
 release/
+RELEASE/
 *.spec
+*.AppImage
+*.zip
+*.tar.gz
 EnciclopediaMedicamentos-linux.tar.gz
 
 # Arquivos temporários e de IDE/SO

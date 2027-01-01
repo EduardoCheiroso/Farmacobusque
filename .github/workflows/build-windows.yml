@@ -1,0 +1,137 @@
+name: Build Windows (.exe)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag da Release com o pacote Linux ZIP contendo data/*.db (ex.: v1.0)"
+        required: false
+        default: "v1.0"
+      upload_to_release:
+        description: "Anexar o ZIP Windows gerado automaticamente na Release da tag acima"
+        type: boolean
+        required: false
+        default: false
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Instalar dependências e PyInstaller
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt pyinstaller
+
+      - name: Executar testes automatizados (offline)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          pytest -v
+
+      - name: Preparar bancos data/regulatorio.db e data/conteudo.db
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force -Path data | Out-Null
+          $tag = if ("${{ github.event_name }}" -eq "push") { "${{ github.ref_name }}" } else { "${{ inputs.release_tag }}" }
+          if (-not (Test-Path "data\regulatorio.db") -or -not (Test-Path "data\conteudo.db")) {
+            Write-Host "Tentando obter data/*.db da Release '$tag'..."
+            New-Item -ItemType Directory -Force -Path tmp_release | Out-Null
+            try {
+              gh release download $tag --pattern "*linux-x86_64.zip" --dir tmp_release
+              $linuxZip = Get-ChildItem -Path tmp_release -Filter "*linux-x86_64.zip" | Select-Object -First 1
+              if ($linuxZip) {
+                Expand-Archive -Path $linuxZip.FullName -DestinationPath tmp_release\extracted -Force
+                $regDb = Get-ChildItem -Path tmp_release\extracted -Recurse -Filter "regulatorio.db" | Select-Object -First 1
+                $contDb = Get-ChildItem -Path tmp_release\extracted -Recurse -Filter "conteudo.db" | Select-Object -First 1
+                if ($regDb) { Copy-Item $regDb.FullName "data\regulatorio.db" -Force }
+                if ($contDb) { Copy-Item $contDb.FullName "data\conteudo.db" -Force }
+              }
+            } catch {
+              Write-Warning "Nao foi possivel baixar bancos da Release '$tag'. Publique o ZIP Linux na Release primeiro e rode este workflow novamente."
+            }
+            Remove-Item -Recurse -Force tmp_release -ErrorAction SilentlyContinue
+          }
+          Get-ChildItem -Path data
+
+      - name: Gerar executável Windows com PyInstaller (--onedir)
+        shell: pwsh
+        run: |
+          pyinstaller `
+            --onedir `
+            --noconfirm `
+            --windowed `
+            --name EnciclopediaMedicamentos `
+            --paths . `
+            --icon "assets\icons\icone-farmaco.ico" `
+            --add-data "data;data" `
+            --add-data "assets;assets" `
+            src\app\main.py
+
+      - name: Adicionar LEIA-ME.txt ao pacote Windows
+        shell: pwsh
+        run: |
+          @"
+          Farmacobusque 1.0V (Windows x86_64)
+          ===================================
+
+          Como abrir:
+          1. Extraia toda a pasta "EnciclopediaMedicamentos" do arquivo .zip.
+          2. Abra a pasta extraida e de dois cliques em "EnciclopediaMedicamentos.exe".
+          3. Nao precisa instalar Python nem criar conta/senha.
+
+          Aviso do Windows SmartScreen:
+          - Como o executavel nao possui assinatura digital comercial, o Windows pode
+            exibir "O Windows protegeu seu PC".
+          - Clique em "Mais informacoes" e depois em "Executar assim mesmo".
+
+          Onde ficam seus dados pessoais:
+          - Favoritos, colecoes, notas e correcoes sao salvos automaticamente em:
+            %APPDATA%\EnciclopediaMedicamentos
+          - Atualizar a pasta do programa nunca apaga seus dados pessoais.
+
+          Aviso legal:
+          - Uso exclusivamente informativo e academico, baseado em fontes publicas
+            (ANVISA Dados Abertos e NCBI/PubMed).
+          - Este programa NAO exibe, sugere nem calcula posologia.
+          "@ | Set-Content -Path "dist\EnciclopediaMedicamentos\LEIA-ME.txt" -Encoding UTF8
+
+      - name: Compactar Farmacobusque-1.0-windows-x86_64.zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist\EnciclopediaMedicamentos" -DestinationPath "Farmacobusque-1.0-windows-x86_64.zip" -Force
+          Get-Item "Farmacobusque-1.0-windows-x86_64.zip" | Select-Object Name, Length
+
+      - name: Publicar artefato no GitHub Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: Farmacobusque-1.0-windows-x86_64
+          path: Farmacobusque-1.0-windows-x86_64.zip
+          retention-days: 30
+
+      - name: Anexar ZIP na Release (opcional)
+        if: ${{ inputs.upload_to_release == true }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.release_tag }}" "Farmacobusque-1.0-windows-x86_64.zip" --clobber
