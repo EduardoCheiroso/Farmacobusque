@@ -6,10 +6,14 @@ Compatível com Windows e Linux via pathlib.
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 import shutil
 import sqlite3
+import time
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -112,6 +116,17 @@ def compute_text_hash(text: str | None) -> str:
     return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
 
 
+@contextmanager
+def _open_connection(db_path: Path) -> Iterator[sqlite3.Connection]:
+    """Abre conexão SQLite com transação automática e fechamento explícito (compatível com Windows)."""
+    conn = connect(db_path)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
 # ---------------------------------------------------------------------------
 # Configurações / Apelido (biblioteca.db)
 # ---------------------------------------------------------------------------
@@ -119,7 +134,7 @@ def compute_text_hash(text: str | None) -> str:
 
 def get_config(biblioteca_db: Path, chave: str, default: str = "") -> str:
     init_database(biblioteca_db, "biblioteca")
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         row = conn.execute("SELECT valor FROM configuracao WHERE chave = ?;", (chave,)).fetchone()
         return str(row["valor"]) if row is not None else default
 
@@ -127,7 +142,7 @@ def get_config(biblioteca_db: Path, chave: str, default: str = "") -> str:
 def set_config(biblioteca_db: Path, chave: str, valor: str) -> None:
     init_database(biblioteca_db, "biblioteca")
     now = _now_iso()
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         conn.execute(
             """
             INSERT INTO configuracao (chave, valor, atualizado_em)
@@ -154,7 +169,7 @@ def set_user_nickname(biblioteca_db: Path, apelido: str) -> None:
 
 def is_favorite(biblioteca_db: Path, tipo_item: str, item_id: int) -> bool:
     init_database(biblioteca_db, "biblioteca")
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         row = conn.execute(
             "SELECT 1 FROM favorito WHERE tipo_item = ? AND item_id = ? LIMIT 1;",
             (tipo_item, int(item_id)),
@@ -167,7 +182,7 @@ def toggle_favorite(
 ) -> bool:
     """Alterna favorito e retorna True se passou a ser favorito, False se removido."""
     init_database(biblioteca_db, "biblioteca")
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         existing = conn.execute(
             "SELECT id FROM favorito WHERE tipo_item = ? AND item_id = ?;",
             (tipo_item, int(item_id)),
@@ -184,7 +199,7 @@ def toggle_favorite(
 
 def list_favorites(biblioteca_db: Path) -> list[FavoriteItem]:
     init_database(biblioteca_db, "biblioteca")
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         rows = conn.execute(
             "SELECT id, tipo_item, item_id, COALESCE(rotulo_snapshot, '') AS rotulo_snapshot, criado_em "
             "FROM favorito ORDER BY criado_em DESC, id DESC;"
@@ -212,7 +227,7 @@ def create_collection(biblioteca_db: Path, nome: str, descricao: str = "") -> in
         raise ValueError("Nome da coleção não pode ser vazio.")
     init_database(biblioteca_db, "biblioteca")
     now = _now_iso()
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         cur = conn.execute(
             "INSERT INTO colecao (nome, descricao, criado_em, atualizado_em) VALUES (?, ?, ?, ?);",
             (clean_name, descricao.strip(), now, now),
@@ -225,7 +240,7 @@ def rename_collection(biblioteca_db: Path, colecao_id: int, novo_nome: str) -> N
     if not clean_name:
         raise ValueError("Novo nome da coleção não pode ser vazio.")
     init_database(biblioteca_db, "biblioteca")
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         conn.execute(
             "UPDATE colecao SET nome = ?, atualizado_em = ? WHERE id = ?;",
             (clean_name, _now_iso(), int(colecao_id)),
@@ -234,13 +249,13 @@ def rename_collection(biblioteca_db: Path, colecao_id: int, novo_nome: str) -> N
 
 def delete_collection(biblioteca_db: Path, colecao_id: int) -> None:
     init_database(biblioteca_db, "biblioteca")
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         conn.execute("DELETE FROM colecao WHERE id = ?;", (int(colecao_id),))
 
 
 def list_collections(biblioteca_db: Path) -> list[CollectionInfo]:
     init_database(biblioteca_db, "biblioteca")
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         rows = conn.execute(
             """
             SELECT
@@ -267,7 +282,7 @@ def list_collections(biblioteca_db: Path) -> list[CollectionInfo]:
 
 def add_collection_item(biblioteca_db: Path, colecao_id: int, tipo_item: str, item_id: int) -> None:
     init_database(biblioteca_db, "biblioteca")
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         conn.execute(
             """
             INSERT OR IGNORE INTO colecao_item (colecao_id, tipo_item, item_id, ordem, adicionado_em)
@@ -288,7 +303,7 @@ def remove_collection_item(
     biblioteca_db: Path, colecao_id: int, tipo_item: str, item_id: int
 ) -> None:
     init_database(biblioteca_db, "biblioteca")
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         conn.execute(
             "DELETE FROM colecao_item WHERE colecao_id = ? AND tipo_item = ? AND item_id = ?;",
             (int(colecao_id), tipo_item, int(item_id)),
@@ -297,7 +312,7 @@ def remove_collection_item(
 
 def list_collection_items(biblioteca_db: Path, colecao_id: int) -> list[CollectionItem]:
     init_database(biblioteca_db, "biblioteca")
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         rows = conn.execute(
             """
             SELECT id, colecao_id, tipo_item, item_id, ordem, adicionado_em
@@ -327,7 +342,7 @@ def list_collection_items(biblioteca_db: Path, colecao_id: int) -> list[Collecti
 
 def list_notes(notas_db: Path, tipo_registro: str, registro_id: int) -> list[NoteItem]:
     init_database(notas_db, "notas")
-    with connect(notas_db) as conn:
+    with _open_connection(notas_db) as conn:
         rows = conn.execute(
             """
             SELECT id, tipo_registro, registro_id, COALESCE(titulo, '') AS titulo,
@@ -365,7 +380,7 @@ def save_note(
         raise ValueError("O conteúdo da nota não pode ser vazio.")
     init_database(notas_db, "notas")
     now = _now_iso()
-    with connect(notas_db) as conn:
+    with _open_connection(notas_db) as conn:
         if note_id is not None:
             conn.execute(
                 "UPDATE nota SET titulo = ?, conteudo = ?, atualizado_em = ? WHERE id = ?;",
@@ -384,7 +399,7 @@ def save_note(
 
 def delete_note(notas_db: Path, note_id: int) -> None:
     init_database(notas_db, "notas")
-    with connect(notas_db) as conn:
+    with _open_connection(notas_db) as conn:
         conn.execute("DELETE FROM nota WHERE id = ?;", (int(note_id),))
 
 
@@ -411,7 +426,7 @@ def save_own_correction(
     apelido = autor_apelido.strip() or "Você"
     orig_hash = compute_text_hash(valor_original)
 
-    with connect(correcoes_db) as conn:
+    with _open_connection(correcoes_db) as conn:
         # Desativa correção própria anterior do mesmo campo sem perder histórico
         conn.execute(
             """
@@ -448,7 +463,7 @@ def restore_original_field(
 ) -> int:
     """Restaura exibição original marcando correções ativas como 'ignorada'."""
     init_database(correcoes_db, "correcoes")
-    with connect(correcoes_db) as conn:
+    with _open_connection(correcoes_db) as conn:
         if campo is not None:
             cur = conn.execute(
                 """
@@ -486,7 +501,7 @@ def resolve_field_value(
             source_changed_notice=None,
         )
 
-    with connect(Path(correcoes_db)) as conn:
+    with _open_connection(Path(correcoes_db)) as conn:
         row = conn.execute(
             """
             SELECT *
@@ -527,7 +542,7 @@ def resolve_field_value(
 def has_active_corrections(correcoes_db: Path | None, tipo_registro: str, registro_id: int) -> bool:
     if correcoes_db is None or not Path(correcoes_db).exists():
         return False
-    with connect(Path(correcoes_db)) as conn:
+    with _open_connection(Path(correcoes_db)) as conn:
         row = conn.execute(
             """
             SELECT 1 FROM correcao
@@ -547,7 +562,7 @@ def has_active_corrections(correcoes_db: Path | None, tipo_registro: str, regist
 def export_own_corrections_json(correcoes_db: Path, dest_path: Path) -> int:
     """Exporta APENAS correções próprias ativas em .json versionado (sem favoritos/notas)."""
     init_database(correcoes_db, "correcoes")
-    with connect(correcoes_db) as conn:
+    with _open_connection(correcoes_db) as conn:
         rows = conn.execute(
             """
             SELECT tipo_registro, registro_id, campo, hash_valor_original,
@@ -638,7 +653,7 @@ def import_corrections_items(
     duplicates = 0
     ignored = 0
 
-    with connect(correcoes_db) as conn:
+    with _open_connection(correcoes_db) as conn:
         for idx, item in enumerate(items):
             if selected_indices is not None and idx not in selected_indices:
                 ignored += 1
@@ -692,7 +707,7 @@ def import_corrections_items(
 def export_collection_json(biblioteca_db: Path, colecao_id: int, dest_path: Path) -> int:
     """Exporta uma coleção escolhida em .json versionado (itens sem notas)."""
     init_database(biblioteca_db, "biblioteca")
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         col = conn.execute(
             "SELECT id, nome, COALESCE(descricao, '') AS descricao FROM colecao WHERE id = ?;",
             (int(colecao_id),),
@@ -764,7 +779,7 @@ def import_collection_json(biblioteca_db: Path, src_path: Path) -> tuple[str, in
     init_database(biblioteca_db, "biblioteca")
     now = _now_iso()
     added = 0
-    with connect(biblioteca_db) as conn:
+    with _open_connection(biblioteca_db) as conn:
         existing = conn.execute("SELECT id FROM colecao WHERE nome = ?;", (nome.strip(),)).fetchone()
         if existing is not None:
             col_id = int(existing["id"])
@@ -796,13 +811,44 @@ def import_collection_json(biblioteca_db: Path, src_path: Path) -> tuple[str, in
 
 def _sqlite_backup_file(src_db: Path, dst_db: Path) -> None:
     dst_db.parent.mkdir(parents=True, exist_ok=True)
-    src_conn = sqlite3.connect(str(src_db))
-    dst_conn = sqlite3.connect(str(dst_db))
-    try:
-        src_conn.backup(dst_conn)
-    finally:
-        dst_conn.close()
-        src_conn.close()
+    with closing(sqlite3.connect(str(src_db))) as src_conn:
+        with closing(sqlite3.connect(str(dst_db))) as dst_conn:
+            src_conn.backup(dst_conn)
+
+
+def _remove_sqlite_sidecars(db_path: Path) -> None:
+    """Remove arquivos auxiliares residuais (-wal/-shm) após o fechamento das conexões."""
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(f"{db_path}{suffix}")
+        try:
+            sidecar.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _replace_database_file(tmp: Path, target: Path, max_attempts: int = 5) -> None:
+    """Substitui target por tmp garantindo liberação de handles no Windows."""
+    gc.collect()
+    _remove_sqlite_sidecars(tmp)
+    _remove_sqlite_sidecars(target)
+
+    last_error: PermissionError | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            tmp.replace(target)
+            _remove_sqlite_sidecars(target)
+            return
+        except PermissionError as exc:
+            last_error = exc
+            gc.collect()
+            _remove_sqlite_sidecars(tmp)
+            _remove_sqlite_sidecars(target)
+            if attempt < max_attempts:
+                time.sleep(0.05 * attempt)
+
+    tmp.unlink(missing_ok=True)
+    assert last_error is not None
+    raise last_error
 
 
 def backup_user_databases(user_data_dir: Path, dest_dir: Path) -> list[Path]:
@@ -843,12 +889,9 @@ def restore_user_databases(
         path = Path(bpath)
         if not path.exists():
             raise FileNotFoundError(f"Arquivo de backup não encontrado: {path.name}")
-        conn = connect(path)
-        try:
+        with closing(connect(path)) as conn:
             if check_integrity(conn) != ["ok"]:
                 raise ValueError(f"Arquivo de backup corrompido: {path.name}")
-        finally:
-            conn.close()
 
     # 2. Guarda cópia de segurança dos arquivos atuais antes de sobrescrever
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
@@ -865,7 +908,7 @@ def restore_user_databases(
         target = user_dir / USER_DB_FILENAMES[db_kind]
         tmp = target.with_suffix(".db.tmp")
         shutil.copy2(Path(bpath), tmp)
-        tmp.replace(target)
+        _replace_database_file(tmp, target)
         init_database(target, db_kind)
         restored.append(db_kind)
 
